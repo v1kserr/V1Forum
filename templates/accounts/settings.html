@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}Настройки профиля — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-6">
+    <div class="card-kicker">PROFILE // EDIT</div>
+    <h1 class="card-title">Профиль, аватар и данные</h1>
+
+    <div class="row-gap">
+      {% if user.effective_avatar_url %}
+        <img src="{{ user.effective_avatar_url }}" alt="{{ user.username }}" class="avatar-lg" referrerpolicy="no-referrer">
+      {% else %}
+        <div class="chat-avatar-badge avatar-lg">{{ user.username|slice:":2"|upper }}</div>
+      {% endif %}
+      <div>
+        <div class="fw-600">{{ user.display_name|default:user.username }}</div>
+        <div class="mono small muted">@{{ user.username }}</div>
+      </div>
+    </div>
+
+    <form method="post" action="{% url 'accounts:settings' %}" enctype="multipart/form-data">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="profile">
+      {% for field in profile_form %}
+        {% if field.name == "snow_enabled" or field.name == "clear_avatar" %}
+          <div class="form-field checkbox-row">
+            {{ field }}
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          </div>
+        {% else %}
+          <div class="form-field">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {{ field.errors }}
+          </div>
+        {% endif %}
+      {% endfor %}
+      <button type="submit" class="btn btn-primary">Сохранить изменения</button>
+    </form>
+  </section>
+
+  <div class="span-6 bento-grid">
+    <section class="bento-card bento-card-alt span-12">
+      <div class="card-kicker">
+        <span>PREMIUM CUSTOMIZATION</span>
+        {% if user.is_admin_access %}
+          <span class="premium-badge">ADMIN FREE</span>
+        {% elif user.is_premium_active %}
+          <span class="premium-badge">ACTIVE</span>
+        {% else %}
+          <span class="mod-badge">LOCKED</span>
+        {% endif %}
+      </div>
+      <h2 class="card-title">Оформление профиля, статус и закреп</h2>
+
+      {% if user.is_premium_active %}
+        <p class="muted small">
+          {% if user.is_admin_access %}
+            Для администраторов Premium-оформление открыто бессрочно.
+          {% else %}
+            Подписка активна до {{ user.premium_until|date:"d.m.Y H:i" }}.
+          {% endif %}
+        </p>
+        <form method="post" action="{% url 'accounts:settings' %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="premium">
+          {% for field in premium_form %}
+            <div class="form-field">
+              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {{ field.errors }}
+            </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary">Применить стиль</button>
+        </form>
+      {% else %}
+        <p class="muted">
+          Зимние/индустриальные бейджи, рамки карточек, цветной статус, закрепление статьи в профиле и выделение в общем чате доступны владельцам Premium.
+        </p>
+        <a href="{% url 'gamification:shop' %}" class="btn btn-primary">Открыть магазин (за монеты ◈)</a>
+      {% endif %}
+    </section>
+
+    <section class="bento-card span-12">
+      <div class="card-kicker">SECURITY // PASSWORD</div>
+      <h2 class="card-title">{% if user.has_usable_password %}Смена пароля{% else %}Установка пароля{% endif %}</h2>
+      <form method="post" action="{% url 'accounts:settings' %}">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="password">
+        {% for field in password_form %}
+          <div class="form-field">
+            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {{ field.errors }}
+          </div>
+        {% endfor %}
+        <button type="submit" class="btn">Обновить пароль</button>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

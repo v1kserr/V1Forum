@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{% if is_edit %}Редактирование{% else %}Новая статья{% endif %} — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-12">
+    <div class="card-kicker">MARKDOWN EDITOR // SAFE SANITIZED PREVIEW</div>
+    <h1 class="card-title">{% if is_edit %}Редактировать статью{% else %}Создать статью{% endif %}</h1>
+
+    <form method="post">
+      {% csrf_token %}
+      <div class="form-field">
+        <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+        {{ form.title }}
+        {{ form.title.errors }}
+      </div>
+
+      <div class="form-field">
+        <label for="{{ form.tags_input.id_for_label }}">{{ form.tags_input.label }}</label>
+        {{ form.tags_input }}
+        {{ form.tags_input.errors }}
+      </div>
+
+      <div class="editor-split form-field">
+        <div>
+          <label for="{{ form.body_markdown.id_for_label }}">{{ form.body_markdown.label }}</label>
+          {{ form.body_markdown }}
+          {{ form.body_markdown.errors }}
+        </div>
+        <div>
+          <label>Предпросмотр в реальном времени</label>
+          <div id="md-preview" data-preview-url="{% url 'core:markdown_preview' %}" class="preview-pane markdown-body">
+            Предпросмотр появится по мере ввода...
+          </div>
+        </div>
+      </div>
+
+      <div class="row-gap">
+        <button type="submit" class="btn btn-primary">{% if is_edit %}Сохранить изменения{% else %}Опубликовать{% endif %}</button>
+        <a href="{% url 'blog:list' %}" class="btn">Отмена</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{% static 'js/editor.js' %}"></script>
+{% endblock %}

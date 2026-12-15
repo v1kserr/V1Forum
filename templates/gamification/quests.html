@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+
+{% block title %}Квесты — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">GAMIFICATION // QUESTS</div>
+        <h1 class="card-title">Система квестов</h1>
+      </div>
+      {% if user.is_authenticated %}
+        <div class="row-gap">
+          <span class="coin-pill">Баланс: {{ user.coins }} ◈</span>
+          <span class="coin-pill">Серия: {{ user.streak_days }} дн.</span>
+          <a href="{% url 'gamification:shop' %}" class="btn btn-sm btn-primary">Магазин Premium</a>
+        </div>
+      {% endif %}
+    </div>
+    <p class="muted small">
+      Выполняйте ежедневные и разовые задания, копите монеты ◈ и открывайте Premium-оформление профиля и чата.
+    </p>
+  </section>
+
+  {% for row in quest_rows %}
+    <article class="bento-card span-6 {% if row.completed %}frame-ice_edge{% endif %}">
+      <div class="row-between">
+        <span class="mod-badge">{{ row.quest.get_quest_type_display|upper }}</span>
+        <span class="coin-pill">+{{ row.quest.reward_coins }} ◈</span>
+      </div>
+      <h2 class="card-title">{{ row.quest.title }}</h2>
+      <p class="muted small">{{ row.quest.description }}</p>
+
+      <div class="row-between mono small">
+        <span>Прогресс: {{ row.current }} / {{ row.quest.target_count }}</span>
+        <span>{% if row.completed %}ВЫПОЛНЕНО ✓{% else %}{{ row.percent }}%{% endif %}</span>
+      </div>
+      <progress class="quest-progress" value="{{ row.current }}" max="{{ row.quest.target_count }}"></progress>
+    </article>
+  {% empty %}
+    <div class="bento-card span-12 muted">Активные квесты пока не настроены.</div>
+  {% endfor %}
+
+  {% if user.is_authenticated %}
+    <section class="bento-card span-12">
+      <div class="card-kicker">LEDGER // HISTORY</div>
+      <h2 class="card-title">Последние операции с монетами</h2>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Операция</th>
+              <th>Сумма</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for tx in transactions %}
+              <tr>
+                <td class="mono small muted">{{ tx.created_at|date:"d.m.Y H:i" }}</td>
+                <td>{{ tx.reason }}</td>
+                <td class="mono fw-600">{% if tx.amount > 0 %}+{% endif %}{{ tx.amount }} ◈</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="3" class="muted small">Операций пока нет.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

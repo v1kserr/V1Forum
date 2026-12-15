@@ -1,0 +1,100 @@
+import re
+import secrets
+from typing import List
+
+from django import forms
+
+from apps.blog.models import Comment, Post, Tag, to_ascii_slug
+
+TAG_PATTERN = re.compile(r"^[a-zA-Z0-9а-яА-ЯёЁ_+\-#.]{2,24}$")
+
+
+class PostForm(forms.ModelForm):
+    tags_input = forms.CharField(
+        required=False,
+        max_length=140,
+        label="Теги (через запятую, до 5)",
+        widget=forms.TextInput(attrs={"placeholder": "python, django, security"}),
+    )
+
+    class Meta:
+        model = Post
+        fields = ("title", "body_markdown")
+        labels = {
+            "title": "Заголовок статьи",
+            "body_markdown": "Текст в формате Markdown",
+        }
+        widgets = {
+            "title": forms.TextInput(attrs={"maxlength": 160, "placeholder": "Например: Защита Django 5 от XSS и CSRF"}),
+            "body_markdown": forms.Textarea(
+                attrs={
+                    "rows": 14,
+                    "maxlength": 30000,
+                    "placeholder": "# Введение\n\nПишите в Markdown. Поддерживаются блоки кода:\n\n```python\nprint('v1forum')\n```",
+                }
+            ),
+        }
+
+    def clean_title(self) -> str:
+        title = self.cleaned_data["title"].strip()
+        if len(title) < 5:
+            raise forms.ValidationError("Заголовок должен содержать минимум 5 символов.")
+        return title
+
+    def clean_body_markdown(self) -> str:
+        body = self.cleaned_data["body_markdown"].strip()
+        if len(body) < 20:
+            raise forms.ValidationError("Текст статьи должен содержать минимум 20 символов.")
+        return body
+
+    def clean_tags_input(self) -> List[str]:
+        raw = self.cleaned_data.get("tags_input", "")
+        if not raw.strip():
+            return []
+        tags = []
+        seen = set()
+        for part in raw.split(","):
+            clean_tag = part.strip().lower()
+            if not clean_tag:
+                continue
+            if not TAG_PATTERN.match(clean_tag):
+                raise forms.ValidationError(
+                    f"Некорректный тег «{clean_tag}». Используйте 2–24 символа без спецсимволов."
+                )
+            if clean_tag not in seen:
+                seen.add(clean_tag)
+                tags.append(clean_tag)
+        if len(tags) > 5:
+            raise forms.ValidationError("Можно указать не более 5 тегов.")
+        return tags
+
+    def save_tags(self, post: Post) -> None:
+        tag_names = self.cleaned_data.get("tags_input", [])
+        tag_objs = []
+        for name in tag_names:
+            slug = to_ascii_slug(name, max_length=34) or f"tag-{secrets.token_hex(3)}"
+            tag_obj, _ = Tag.objects.get_or_create(slug=slug, defaults={"name": name})
+            tag_objs.append(tag_obj)
+        post.tags.set(tag_objs)
+
+
+class CommentForm(forms.ModelForm):
+    class Meta:
+        model = Comment
+        fields = ("body_markdown",)
+        labels = {"body_markdown": "Комментарий (Markdown)"}
+        widgets = {
+            "body_markdown": forms.Textarea(
+                attrs={
+                    "rows": 3,
+                    "maxlength": 3000,
+                    "placeholder": "Ваш комментарий (поддерживается Markdown и `код`)...",
+                }
+            )
+        }
+
+    def clean_body_markdown(self) -> str:
+        body = self.cleaned_data["body_markdown"].strip()
+        if len(body) < 2:
+            raise forms.ValidationError("Комментарий слишком короткий.")
+        return body

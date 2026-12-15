@@ -1,0 +1,157 @@
+from django.contrib.auth.models import AbstractUser
+from django.core.validators import RegexValidator
+from django.db import models
+from django.utils import timezone
+
+username_validator = RegexValidator(
+    regex=r"^[a-zA-Z0-9_]{3,24}$",
+    message="Имя пользователя может содержать только латинские буквы, цифры и '_' (3–24 символа).",
+)
+
+
+class User(AbstractUser):
+    class Role(models.TextChoices):
+        MEMBER = "member", "Участник"
+        MODERATOR = "moderator", "Модератор"
+        ADMIN = "admin", "Администратор"
+
+    class PremiumBadge(models.TextChoices):
+        NONE = "none", "Без бейджа"
+        FROST = "frost", "❄ FROST"
+        ICE = "ice", "▲ ICE"
+        CORE = "core", "◈ CORE"
+        ROOT = "root", "# ROOT"
+        DEV = "dev", "</> DEV"
+        SEC = "sec", "[SEC]"
+        ZERO = "zero", "0x01"
+
+    class PremiumFrame(models.TextChoices):
+        DEFAULT = "default", "Базовая (1px)"
+        ICE_EDGE = "ice_edge", "Ледяная грань"
+        DOUBLE = "double", "Двойная рамка"
+        DASHED = "dashed", "Пунктир-сетка"
+
+    class StatusColor(models.TextChoices):
+        MUTED = "muted", "Серый бетон"
+        ICE = "ice", "Ледяной голубой"
+        FROST = "frost", "Иней"
+        STEEL = "steel", "Холодная сталь"
+        CHALK = "chalk", "Мелово-белый"
+
+    class HighlightStyle(models.TextChoices):
+        NONE = "none", "Без выделения"
+        ICE = "ice", "Ледяная грань"
+        GRAPHITE_EDGE = "graphite_edge", "Двойной контур"
+        GRID = "grid", "Индустриальный блок"
+
+    username = models.CharField(
+        max_length=24,
+        unique=True,
+        validators=[username_validator],
+    )
+    email = models.EmailField(unique=True)
+    role = models.CharField(max_length=16, choices=Role.choices, default=Role.MEMBER)
+    display_name = models.CharField(max_length=50, blank=True, default="")
+    location = models.CharField(max_length=60, blank=True, default="")
+    github_url = models.URLField(max_length=200, blank=True, default="")
+    website_url = models.URLField(max_length=200, blank=True, default="")
+    bio = models.CharField(max_length=280, blank=True, default="")
+    coins = models.PositiveIntegerField(default=0)
+
+    # OAuth, Avatar & Preferences
+    google_sub = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
+    avatar_url = models.URLField(max_length=500, blank=True, default="")
+    snow_enabled = models.BooleanField(default=True)
+
+    # Premium & customization
+    premium_until = models.DateTimeField(null=True, blank=True)
+    premium_badge = models.CharField(
+        max_length=16, choices=PremiumBadge.choices, default=PremiumBadge.NONE
+    )
+    premium_frame = models.CharField(
+        max_length=16, choices=PremiumFrame.choices, default=PremiumFrame.DEFAULT
+    )
+    custom_status = models.CharField(max_length=60, blank=True, default="")
+    status_color = models.CharField(
+        max_length=16, choices=StatusColor.choices, default=StatusColor.MUTED
+    )
+    highlight_style = models.CharField(
+        max_length=16, choices=HighlightStyle.choices, default=HighlightStyle.NONE
+    )
+    pinned_post = models.ForeignKey(
+        "blog.Post",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="pinned_by_users",
+    )
+
+    # Moderation & streaks
+    is_banned = models.BooleanField(default=False)
+    ban_reason = models.CharField(max_length=200, blank=True, default="")
+    streak_days = models.PositiveIntegerField(default=0)
+    last_visit_date = models.DateField(null=True, blank=True)
+
+    @property
+    def is_premium_active(self) -> bool:
+        return bool(self.is_admin_access or (self.premium_until and self.premium_until > timezone.now()))
+
+    @property
+    def effective_avatar_url(self) -> str:
+        if self.avatar:
+            return self.avatar.url
+        if self.avatar_url and self.avatar_url.startswith("https://lh3.googleusercontent.com/"):
+            return self.avatar_url
+        return ""
+
+    @property
+    def is_admin_access(self) -> bool:
+        return bool(self.is_superuser or self.role == self.Role.ADMIN)
+
+    @property
+    def is_moderator_or_admin(self) -> bool:
+        return bool(
+            self.is_superuser
+            or self.is_staff
+            or self.role in (self.Role.MODERATOR, self.Role.ADMIN)
+        )
+
+    @property
+    def active_badge_label(self) -> str:
+        if not self.is_premium_active or self.premium_badge == self.PremiumBadge.NONE:
+            return ""
+        return self.get_premium_badge_display()
+
+    @property
+    def active_frame_class(self) -> str:
+        if not self.is_premium_active:
+            return "frame-default"
+        return f"frame-{self.premium_frame}"
+
+    @property
+    def active_highlight_class(self) -> str:
+        if not self.is_premium_active or self.highlight_style == self.HighlightStyle.NONE:
+            return ""
+        return f"hl-{self.highlight_style}"
+
+    @property
+    def active_custom_status(self) -> str:
+        if not self.is_premium_active:
+            return ""
+        return self.custom_status
+
+    @property
+    def active_status_color_class(self) -> str:
+        if not self.is_premium_active:
+            return "status-muted"
+        return f"status-{self.status_color}"
+
+    @property
+    def active_pinned_post(self):
+        if not self.is_premium_active or not self.pinned_post or self.pinned_post.is_hidden:
+            return None
+        return self.pinned_post
+
+    def __str__(self) -> str:
+        return self.username

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}Регистрация — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-6">
+    <div class="card-kicker">AUTH // REGISTER</div>
+    <h1 class="card-title">Новый участник</h1>
+
+    {% if google_enabled %}
+      <a href="{% url 'accounts:google_login' %}" class="btn w-full">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg>
+        <span>Быстрый старт через Google (OAuth 2.0)</span>
+      </a>
+      <div class="mono small muted">— или создать аккаунт вручную —</div>
+    {% endif %}
+
+    <form method="post" action="{% url 'accounts:register' %}">
+      {% csrf_token %}
+      {% for field in form %}
+        <div class="form-field">
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {% if field.help_text %}
+            <div class="muted small mt-6">{{ field.help_text|striptags }}</div>
+          {% endif %}
+          {{ field.errors }}
+        </div>
+      {% endfor %}
+      <button type="submit" class="btn btn-primary">Создать аккаунт</button>
+    </form>
+  </section>
+
+  <section class="bento-card bento-card-alt span-6">
+    <div class="card-kicker">ТРЕБОВАНИЯ</div>
+    <h2 class="card-title">Безопасный старт</h2>
+    <ul class="muted small">
+      <li>Имя пользователя: латиница, цифры и <code>_</code> (3–24 символа).</li>
+      <li>Пароль: минимум 10 символов, без простых словарных комбинаций.</li>
+      <li>При входе через Google автоматически подтягиваются имя и аватар.</li>
+    </ul>
+  </section>
+</div>
+{% endblock %}

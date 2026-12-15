@@ -1,0 +1,64 @@
+# Environment & Secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+.dev_secret_key
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+client_secret*.json
+credentials*.json
+*secret*.json
+
+# Databases & Backups
+db.sqlite3
+db.sqlite3-journal
+db.sqlite3-wal
+db.sqlite3-shm
+*.sqlite
+*.sqlite3
+*.db
+*.sql
+*.sql.gz
+*.dump
+backups/
+
+# Python & Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# User Uploads, Collected Static & Logs
+media/
+staticfiles/
+logs/
+*.log
+celerybeat-schedule*
+
+# IDE, OS & Local Scratch
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.gemini/
+tmp/
+temp/

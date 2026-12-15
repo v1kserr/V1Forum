@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block title %}Аккаунт заблокирован — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-12">
+    <div class="card-kicker">ACCESS DENIED</div>
+    <h1 class="card-title">Доступ ограничен</h1>
+    <p class="muted">Ваш аккаунт был заблокирован модератором сообщества.</p>
+    <a href="{% url 'core:home' %}" class="btn">На главную</a>
+  </section>
+</div>
+{% endblock %}

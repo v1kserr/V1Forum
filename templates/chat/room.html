@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Общий чат — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-12 chat-wrapper">
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">СООБЩЕСТВО // REALTIME</div>
+        <h1 class="card-title">Общий чат</h1>
+      </div>
+      <span id="chat-ws-status" class="chat-status-dot">Подключение...</span>
+    </div>
+
+    <div
+      id="chat-log"
+      class="chat-log"
+      data-current-user="{% if user.is_authenticated %}{{ user.username }}{% endif %}"
+      data-is-mod="{% if user.is_authenticated and user.is_moderator_or_admin %}1{% else %}0{% endif %}"
+    >
+      {% for msg in chat_messages %}
+        <div class="chat-msg {% if user.is_authenticated and user.pk == msg.author_id %}chat-msg-own{% endif %}" data-msg-id="{{ msg.id }}">
+          {% if msg.author.effective_avatar_url %}
+            <img src="{{ msg.author.effective_avatar_url }}" alt="{{ msg.author.username }}" class="chat-avatar-badge" referrerpolicy="no-referrer">
+          {% else %}
+            <div class="chat-avatar-badge">{{ msg.author.username|slice:":2"|upper }}</div>
+          {% endif %}
+
+          <div class="chat-bubble {{ msg.author.active_highlight_class }}">
+            <div class="chat-item-head">
+              <div class="row-gap">
+                <a href="{% url 'accounts:profile' msg.author.username %}" class="fw-600">@{{ msg.author.username }}</a>
+                {% if msg.author.is_moderator_or_admin %}
+                  <span class="mod-badge">MOD</span>
+                {% endif %}
+                {% if msg.author.active_badge_label %}
+                  <span class="premium-badge">{{ msg.author.active_badge_label }}</span>
+                {% endif %}
+                {% if msg.author.active_custom_status %}
+                  <span class="custom-status-pill {{ msg.author.active_status_color_class }}">{{ msg.author.active_custom_status }}</span>
+                {% endif %}
+              </div>
+              <div class="row-gap">
+                <span class="mono small muted">{{ msg.created_at|date:"H:i" }}</span>
+                {% if user.is_authenticated and user.is_moderator_or_admin or user.is_authenticated and user.pk == msg.author_id %}
+                  <button type="button" class="btn btn-sm btn-danger" data-ws-delete-id="{{ msg.id }}" title="Удалить">×</button>
+                {% endif %}
+              </div>
+            </div>
+
+            {% if msg.text %}
+              <div class="chat-item-text">{{ msg.text }}</div>
+            {% endif %}
+
+            {% if msg.code_html %}
+              <div class="mono small muted mt-6">Код: {{ msg.code_language }}</div>
+              <div>{{ msg.code_html|safe }}</div>
+            {% endif %}
+          </div>
+        </div>
+      {% empty %}
+        <div class="muted small">Сообщений пока нет. Напишите первым!</div>
+      {% endfor %}
+    </div>
+
+    <div id="chat-error-box" class="flash-msg error" hidden></div>
+
+    {% if user.is_authenticated %}
+      <form id="chat-form" class="chat-composer">
+        <div class="chat-composer-row">
+          <input type="text" id="chat-text-input" maxlength="1500" placeholder="Написать сообщение в общий чат...">
+          <button type="button" id="chat-toggle-code" class="btn">+ Код</button>
+          <button type="submit" class="btn btn-primary">Отправить</button>
+        </div>
+
+        <div id="chat-code-panel" class="chat-code-panel" hidden>
+          <div class="row-between">
+            <label for="chat-code-lang">Язык кода</label>
+            <select id="chat-code-lang">
+              {% for key, label in code_languages %}
+                <option value="{{ key }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <textarea id="chat-code-input" rows="4" maxlength="4000" class="mono-input" placeholder="Вставьте фрагмент кода (подсветка сработает автоматически)..."></textarea>
+        </div>
+      </form>
+    {% else %}
+      <div class="bento-card bento-card-alt">
+        <span class="muted small">Чат открыт для чтения. <a href="{% url 'accounts:login' %}" class="mono">Войдите</a>, чтобы отправлять сообщения и фрагменты кода.</span>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+  <script src="{% static 'js/chat.js' %}"></script>
+{% endblock %}

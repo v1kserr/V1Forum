@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block title %}Магазин Premium — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">SHOP // V1 PREMIUM</div>
+        <h1 class="card-title">Подписка Premium за монеты</h1>
+      </div>
+      {% if user.is_authenticated %}
+        <span class="coin-pill">Ваш баланс: {{ user.coins }} ◈</span>
+      {% endif %}
+    </div>
+    <p class="muted small">
+      Premium открывает уникальные бейджи, рамки профиля, кастомный статус и визуальное выделение ваших сообщений в чате и комментариях.
+      {% if user.is_authenticated and user.is_admin_access %}
+        <strong>У администраторов Premium активен бессрочно.</strong>
+        <a href="{% url 'accounts:settings' %}" class="mono">Настроить стиль →</a>
+      {% elif user.is_authenticated and user.is_premium_active %}
+        <strong>Ваш статус активен до {{ user.premium_until|date:"d.m.Y H:i" }}.</strong>
+        <a href="{% url 'accounts:settings' %}" class="mono">Настроить стиль →</a>
+      {% endif %}
+    </p>
+  </section>
+
+  {% for plan in plans %}
+    <article class="bento-card span-4 frame-ice_edge">
+      <div class="card-kicker">
+        <span>PLAN // {{ plan.days }}D</span>
+        <span class="premium-badge">PREMIUM</span>
+      </div>
+      <h2 class="card-title">{{ plan.title }}</h2>
+      <p class="muted small">{{ plan.description }}</p>
+      <div class="stat-val">{{ plan.price_coins }} ◈</div>
+
+      {% if user.is_authenticated %}
+        <form method="post" action="{% url 'gamification:buy_premium' %}" data-confirm="Списать {{ plan.price_coins }} монет за «{{ plan.title }}»?">
+          {% csrf_token %}
+          <input type="hidden" name="plan_key" value="{{ plan.key }}">
+          <button type="submit" class="btn btn-primary w-full">
+            {% if user.is_premium_active %}Продлить на {{ plan.days }} дн.{% else %}Активировать{% endif %}
+          </button>
+        </form>
+      {% else %}
+        <a href="{% url 'accounts:login' %}" class="btn w-full">Войти для покупки</a>
+      {% endif %}
+    </article>
+  {% endfor %}
+</div>
+{% endblock %}

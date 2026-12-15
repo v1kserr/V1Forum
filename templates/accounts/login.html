@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+
+{% block title %}Вход — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-6">
+    <div class="card-kicker">AUTH // LOGIN</div>
+    <h1 class="card-title">Вход в аккаунт</h1>
+
+    {% if google_enabled %}
+      <a href="{% url 'accounts:google_login' %}" class="btn w-full">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 3"/></svg>
+        <span>Войти через Google (OAuth 2.0)</span>
+      </a>
+      <div class="mono small muted">— или по логину и паролю —</div>
+    {% endif %}
+
+    <form method="post" action="{% url 'accounts:login' %}">
+      {% csrf_token %}
+      {% if next %}
+        <input type="hidden" name="next" value="{{ next }}">
+      {% endif %}
+      {% for field in form %}
+        <div class="form-field">
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {{ field.errors }}
+        </div>
+      {% endfor %}
+      <button type="submit" class="btn btn-primary">Войти</button>
+    </form>
+  </section>
+
+  <section class="bento-card bento-card-alt span-6">
+    <div class="card-kicker">SECURITY</div>
+    <h2 class="card-title">Защита сессии</h2>
+    <p class="muted small">
+      Пароли проверяются через Argon2. На вход действует rate-limiting (до 5 попыток за 5 минут),
+      Google OAuth 2.0 защищён одноразовым параметром <code>state</code>, а cookies имеют флаги <code>HttpOnly</code> и <code>SameSite=Lax</code>.
+    </p>
+    <p class="muted small">
+      Нет аккаунта? <a href="{% url 'accounts:register' %}" class="mono">Создать профиль →</a>
+    </p>
+  </section>
+</div>
+{% endblock %}

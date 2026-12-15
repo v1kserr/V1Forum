@@ -1,0 +1,405 @@
+{% extends "base.html" %}
+
+{% block title %}Админ-панель и мониторинг — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">ADMIN // ТОЛЬКО ДЛЯ АДМИНИСТРАТОРОВ (403 ДЛЯ ОСТАЛЬНЫХ)</div>
+        <h1 class="card-title">Админ-панель и мониторинг</h1>
+      </div>
+      <div class="row-gap">
+        <span class="coin-pill">SYS TIME: {{ metrics.system.server_time|date:"d.m.Y H:i" }}</span>
+        <a href="/admin/" class="btn btn-sm">Django Admin →</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Telemetry KPI Cubes -->
+  <section class="bento-card span-3">
+    <div class="card-kicker">ПОЛЬЗОВАТЕЛИ</div>
+    <div class="stat-val">{{ metrics.users.total }}</div>
+    <div class="mono small muted">
+      Сегодня: {{ metrics.users.active_today }} · Premium: {{ metrics.users.premium_active }}<br>
+      Google OAuth: {{ metrics.users.oauth_google }} · Бан: {{ metrics.users.banned }}
+    </div>
+  </section>
+
+  <section class="bento-card span-3">
+    <div class="card-kicker">ПУБЛИКАЦИИ (ПОСТЫ)</div>
+    <div class="stat-val">{{ metrics.posts.total }}</div>
+    <div class="mono small muted">
+      Видимых: {{ metrics.posts.visible }} · Скрытых: {{ metrics.posts.hidden }}<br>
+      24ч: +{{ metrics.posts.last_24h }} · 7д: +{{ metrics.posts.last_7d }} · Теги: {{ metrics.posts.tags_count }}<br>
+      👁 {{ metrics.posts.views_sum }} · ♥ {{ metrics.posts.likes_sum }}
+    </div>
+  </section>
+
+  <section class="bento-card span-3">
+    <div class="card-kicker">КОММЕНТАРИИ И ЧАТ</div>
+    <div class="stat-val">{{ metrics.comments.total }} / {{ metrics.chat.total }}</div>
+    <div class="mono small muted">
+      Комм.: {{ metrics.comments.visible }} вид. / {{ metrics.comments.hidden }} скр. (24ч: +{{ metrics.comments.last_24h }})<br>
+      Чат: {{ metrics.chat.active }} акт. / {{ metrics.chat.deleted }} уд. (24ч: +{{ metrics.chat.last_24h }})
+    </div>
+  </section>
+
+  <section class="bento-card span-3">
+    <div class="card-kicker">ЭКОНОМИКА И СИСТЕМА</div>
+    <div class="stat-val">{{ metrics.economy.coins_circulation }} ◈</div>
+    <div class="mono small muted">
+      Выдано: +{{ metrics.economy.earned }} · Потрачено: -{{ metrics.economy.spent }}<br>
+      Квесты сегодня/всего: {{ metrics.economy.quests_today }} / {{ metrics.economy.quests_total }}<br>
+      Django {{ metrics.system.django_version }} · {{ metrics.system.db_engine }} · {{ metrics.system.channel_backend }}
+    </div>
+  </section>
+
+  <!-- System Health + 7-Day Activity -->
+  <section class="bento-card span-8">
+    <div class="card-kicker">АКТИВНОСТЬ ЗА 7 ДНЕЙ</div>
+    <h2 class="card-title">Динамика контента и регистраций</h2>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Дата</th>
+            <th>Посты</th>
+            <th>Комм.</th>
+            <th>Чат</th>
+            <th>Новые юзеры</th>
+            <th>Интенсивность</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for day in daily_activity %}
+            <tr>
+              <td class="mono small">{{ day.date|date:"d.m" }}</td>
+              <td class="mono small">{{ day.posts }}</td>
+              <td class="mono small">{{ day.comments }}</td>
+              <td class="mono small">{{ day.chat }}</td>
+              <td class="mono small">+{{ day.users }}</td>
+              <td>
+                <progress class="quest-progress" value="{{ day.total }}" max="{{ day.max_total }}"></progress>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bento-card span-4">
+    <div class="card-kicker">RUNTIME // CONFIG</div>
+    <h2 class="card-title">Состояние узла</h2>
+    <div class="stat-cube mono small">
+      <div>Python: {{ metrics.system.python_version }}</div>
+      <div>Django: {{ metrics.system.django_version }}</div>
+      <div>DB Engine: {{ metrics.system.db_engine }}</div>
+      <div>Channels: {{ metrics.system.channel_backend }}</div>
+      <div>DEBUG: {% if metrics.system.debug_mode %}ON (DEV){% else %}OFF (PROD){% endif %}</div>
+      <div>Google OAuth: {% if metrics.system.google_oauth %}CONFIGURED{% else %}DISABLED{% endif %}</div>
+    </div>
+  </section>
+
+  <!-- Top Posts & Top Authors -->
+  <section class="bento-card span-6">
+    <div class="card-kicker">ТОП ПУБЛИКАЦИЙ</div>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Статья</th>
+            <th>Автор</th>
+            <th>Метрики</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for tp in top_posts %}
+            <tr>
+              <td><a href="{{ tp.get_absolute_url }}">{{ tp.title|truncatechars:42 }}</a></td>
+              <td class="mono small">@{{ tp.author.username }}</td>
+              <td class="mono small">👁 {{ tp.views_count }} · ♥ {{ tp.likes_count }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Нет публикаций.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bento-card span-6">
+    <div class="card-kicker">ТОП АВТОРОВ</div>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Автор</th>
+            <th>Постов</th>
+            <th>Лайков</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ta in top_authors %}
+            <tr>
+              <td class="mono"><a href="{% url 'accounts:profile' ta.username %}">@{{ ta.username }}</a></td>
+              <td class="mono small">{{ ta.posts_cnt }}</td>
+              <td class="mono small">{{ ta.likes_received|default:0 }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Авторов пока нет.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Users Management -->
+  <section class="bento-card span-12">
+    <div class="row-between">
+      <h2 class="card-title">Пользователи</h2>
+      <form method="get" action="{% url 'moderation:panel' %}" class="inline-form">
+        <input type="text" name="uq" value="{{ user_query }}" placeholder="Поиск логина или email...">
+        <button type="submit" class="btn btn-sm">Найти</button>
+      </form>
+    </div>
+
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Пользователь</th>
+            <th>Роль</th>
+            <th>Баланс / Premium</th>
+            <th>Управление</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in users %}
+            <tr>
+              <td class="mono">
+                <a href="{% url 'accounts:profile' u.username %}">@{{ u.username }}</a>
+                {% if u.google_sub %}<span class="mod-badge">G</span>{% endif %}
+                {% if u.is_banned %}<span class="mod-badge">BANNED</span>{% endif %}
+                <div class="small muted">{{ u.email }}</div>
+              </td>
+              <td>
+                {% if user.is_superuser or user.role == "admin" %}
+                  <form method="post" action="{% url 'moderation:change_role' u.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <select name="role">
+                      {% for r_key, r_label in roles %}
+                        <option value="{{ r_key }}" {% if u.role == r_key %}selected{% endif %}>{{ r_label }}</option>
+                      {% endfor %}
+                    </select>
+                    <button type="submit" class="btn btn-sm">OK</button>
+                  </form>
+                {% else %}
+                  <span class="mono small">{{ u.get_role_display }}</span>
+                {% endif %}
+              </td>
+              <td class="mono small">
+                <div>{{ u.coins }} ◈</div>
+                <div class="muted">{% if u.is_premium_active %}Premium до {{ u.premium_until|date:"d.m" }}{% else %}Базовый{% endif %}</div>
+              </td>
+              <td>
+                <div class="row-gap">
+                  <form method="post" action="{% url 'moderation:grant_coins' u.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="number" name="amount" value="50" min="-100000" max="100000">
+                    <button type="submit" class="btn btn-sm">+◈</button>
+                  </form>
+                  <form method="post" action="{% url 'moderation:grant_premium' u.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="number" name="days" value="7" min="1" max="365">
+                    <button type="submit" class="btn btn-sm">+Premium дн.</button>
+                  </form>
+                  <form method="post" action="{% url 'moderation:toggle_ban' u.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    {% if not u.is_banned %}
+                      <input type="text" name="ban_reason" placeholder="Причина бана">
+                    {% endif %}
+                    <button type="submit" class="btn btn-sm btn-danger">
+                      {% if u.is_banned %}Разбан{% else %}Бан{% endif %}
+                    </button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Content Moderation: Posts -->
+  <section class="bento-card span-6">
+    <h2 class="card-title">Модерация статей</h2>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Статья</th>
+            <th>Статус</th>
+            <th>Действие</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in posts %}
+            <tr>
+              <td>
+                <a href="{{ p.get_absolute_url }}">{{ p.title|truncatechars:42 }}</a>
+                <div class="mono small muted">@{{ p.author.username }}</div>
+              </td>
+              <td class="mono small">{% if p.is_hidden %}Скрыта{% else %}Видна{% endif %}</td>
+              <td>
+                <form method="post" action="{% url 'moderation:toggle_post' p.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm">{% if p.is_hidden %}Показать{% else %}Скрыть{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Content Moderation: Comments -->
+  <section class="bento-card span-6">
+    <h2 class="card-title">Модерация комментариев</h2>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Комментарий</th>
+            <th>Статус</th>
+            <th>Действие</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in comments %}
+            <tr>
+              <td class="small">
+                {{ c.body_markdown|truncatechars:45 }}
+                <div class="mono small muted">@{{ c.author.username }} → {{ c.post.title|truncatechars:22 }}</div>
+              </td>
+              <td class="mono small">{% if c.is_hidden %}Скрыт{% else %}Виден{% endif %}</td>
+              <td>
+                <form method="post" action="{% url 'moderation:toggle_comment' c.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm">{% if c.is_hidden %}Показать{% else %}Скрыть{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Content Moderation: Global Chat -->
+  <section class="bento-card span-6">
+    <h2 class="card-title">Модерация общего чата</h2>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Сообщение</th>
+            <th>Автор</th>
+            <th>Действие</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in chat_messages %}
+            <tr>
+              <td class="small">{{ m.text|default:m.code_snippet|truncatechars:50 }}</td>
+              <td class="mono small">@{{ m.author.username }}</td>
+              <td>
+                {% if m.is_deleted %}
+                  <span class="muted small mono">Удалено</span>
+                {% else %}
+                  <form method="post" action="{% url 'moderation:delete_chat' m.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm btn-danger">Удалить</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Quests Management -->
+  <section class="bento-card span-6">
+    <h2 class="card-title">Конструктор квестов</h2>
+    <form method="post" action="{% url 'moderation:create_quest' %}" class="mb-12">
+      {% csrf_token %}
+      {% for field in quest_form %}
+        <div class="form-field">
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+        </div>
+      {% endfor %}
+      <button type="submit" class="btn btn-primary btn-sm">Создать квест</button>
+    </form>
+
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Квест</th>
+            <th>Награда</th>
+            <th>Статус</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for q in quests %}
+            <tr>
+              <td>{{ q.title }} <span class="mono small muted">({{ q.get_quest_type_display }})</span></td>
+              <td class="mono small">+{{ q.reward_coins }} ◈</td>
+              <td>
+                <form method="post" action="{% url 'moderation:toggle_quest' q.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm">{% if q.is_active %}Выкл{% else %}Вкл{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Moderation Audit Log -->
+  <section class="bento-card span-12">
+    <h2 class="card-title">Журнал действий модераторов</h2>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Время</th>
+            <th>Модератор</th>
+            <th>Действие</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in logs %}
+            <tr>
+              <td class="mono small muted">{{ log.created_at|date:"d.m.Y H:i" }}</td>
+              <td class="mono small">@{{ log.moderator.username|default:"system" }}</td>
+              <td class="small">{{ log.action }}: {{ log.details }}</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Действий пока нет.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

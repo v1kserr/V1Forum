@@ -1,0 +1,385 @@
+from io import BytesIO
+from unittest.mock import patch
+
+from asgiref.sync import async_to_sync
+from channels.testing import WebsocketCommunicator
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.urls import reverse
+from PIL import Image
+
+from apps.accounts.models import User
+from apps.accounts.oauth import resolve_or_create_google_user
+from apps.blog.models import Comment, Post, PostBookmark, Tag, build_comment_tree
+from apps.core.markdown_utils import highlight_code_snippet, render_safe_markdown
+from apps.gamification.models import Quest
+from config.asgi import application
+
+
+class SecurityAndCoreTests(TestCase):
+    def setUp(self) -> None:
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="dev_tester",
+            email="dev@v1forum.local",
+            password="Str0ng!Password#2026",
+        )
+        self.mod = User.objects.create_user(
+            username="mod_tester",
+            email="mod@v1forum.local",
+            password="Str0ng!ModPass#2026",
+            role=User.Role.MODERATOR,
+            is_staff=False,
+        )
+        self.admin = User.objects.create_user(
+            username="admin_tester",
+            email="admin@v1forum.local",
+            password="Str0ng!AdminPass#2026",
+            role=User.Role.ADMIN,
+            is_staff=True,
+        )
+        Quest.objects.create(
+            title="Первая публикация",
+            description="Напишите первый пост",
+            quest_type=Quest.QuestType.ONCE,
+            event_type=Quest.EventType.CREATE_POST,
+            target_count=1,
+            reward_coins=120,
+        )
+
+    def test_argon2_password_hashing(self) -> None:
+        self.assertTrue(self.user.password.startswith("argon2$"))
+
+    def test_admin_has_permanent_premium_and_customization(self) -> None:
+        self.assertTrue(self.admin.is_premium_active)
+        self.client.force_login(self.admin)
+        self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "premium",
+                "premium_badge": "root",
+                "premium_frame": "ice_edge",
+                "custom_status": "Root Admin",
+                "status_color": "ice",
+                "highlight_style": "ice",
+            },
+        )
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.active_badge_label, "# ROOT")
+        self.assertEqual(self.admin.active_custom_status, "Root Admin")
+
+    def test_case_insensitive_username_collision_blocked(self) -> None:
+        resp = self.client.post(
+            reverse("accounts:register"),
+            {
+                "username": "DEV_TESTER",
+                "email": "other@v1forum.local",
+                "password1": "Str0ng!OtherPass#2026",
+                "password2": "Str0ng!OtherPass#2026",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(User.objects.filter(username__iexact="dev_tester").count(), 1)
+
+    @override_settings(MEDIA_ROOT="/tmp/v1forum_test_media")
+    def test_profile_edit_avatar_upload_xss_rejection_and_password_change(self) -> None:
+        self.client.force_login(self.user)
+
+        # Malicious SVG disguised as PNG must be rejected
+        fake_svg = SimpleUploadedFile("xss.png", b"<svg onload=alert(1)></svg>", content_type="image/png")
+        bad_resp = self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "profile",
+                "username": "dev_tester",
+                "display_name": "Dev User",
+                "email": "dev@v1forum.local",
+                "website_url": "javascript:alert(1)",
+                "github_url": "https://evil.com/user",
+                "avatar_upload": fake_svg,
+            },
+        )
+        self.assertEqual(bad_resp.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertFalse(bool(self.user.avatar))
+        self.assertEqual(self.user.website_url, "")
+
+        # Valid PNG upload + username/display_name/links update
+        buf = BytesIO()
+        Image.new("RGB", (64, 64), color=(163, 184, 204)).save(buf, format="PNG")
+        valid_png = SimpleUploadedFile("avatar.png", buf.getvalue(), content_type="image/png")
+
+        ok_resp = self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "profile",
+                "username": "dev_renamed",
+                "display_name": "Иван Разработчик",
+                "email": "dev@v1forum.local",
+                "location": "Moscow",
+                "bio": "Python & Security",
+                "github_url": "https://github.com/dev_renamed",
+                "website_url": "https://dev.example.org",
+                "snow_enabled": "on",
+                "avatar_upload": valid_png,
+            },
+        )
+        self.assertEqual(ok_resp.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "dev_renamed")
+        self.assertEqual(self.user.display_name, "Иван Разработчик")
+        self.assertTrue(self.user.effective_avatar_url.endswith(".webp"))
+        self.user.avatar.delete(save=False)
+
+        # Password change works and keeps session active
+        pw_resp = self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "password",
+                "old_password": "Str0ng!Password#2026",
+                "new_password1": "NewStr0ng!Pass#2026",
+                "new_password2": "NewStr0ng!Pass#2026",
+            },
+        )
+        self.assertEqual(pw_resp.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password("NewStr0ng!Pass#2026"))
+
+    def test_xss_sanitization_in_markdown_and_code(self) -> None:
+        malicious = (
+            "# Title\n\n"
+            "<script>alert('xss')</script>\n"
+            '<img src="x" onerror="alert(1)">\n'
+            "[bad](javascript:alert(1))\n\n"
+            "```python\nprint('safe')\n```"
+        )
+        rendered = render_safe_markdown(malicious)
+        self.assertNotIn("<script", rendered)
+        self.assertNotIn("onerror", rendered)
+        self.assertNotIn("javascript:", rendered)
+        self.assertIn("codehilite", rendered)
+
+        code_html = highlight_code_snippet("<script>alert(1)</script>", "html")
+        self.assertNotIn("<script>alert(1)</script>", code_html)
+
+    def test_security_headers_present(self) -> None:
+        resp = self.client.get(reverse("core:home"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Content-Security-Policy", resp.headers)
+        self.assertNotIn("unsafe-inline", resp.headers["Content-Security-Policy"])
+        self.assertIn("https://lh3.googleusercontent.com", resp.headers["Content-Security-Policy"])
+        self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
+
+    def test_login_rate_limiting(self) -> None:
+        login_url = reverse("accounts:login")
+        for _ in range(5):
+            r = self.client.post(login_url, {"username": "dev_tester", "password": "wrong-password"})
+            self.assertEqual(r.status_code, 200)
+        blocked = self.client.post(login_url, {"username": "dev_tester", "password": "wrong-password"})
+        self.assertEqual(blocked.status_code, 429)
+
+    def test_post_creation_quest_shop_bookmark_pin_and_hidden_tags(self) -> None:
+        self.client.force_login(self.user)
+
+        # Create post -> completes quest -> awards 120 coins
+        resp = self.client.post(
+            reverse("blog:create"),
+            {
+                "title": "Безопасность Django 5 на практике",
+                "tags_input": "django, security",
+                "body_markdown": "Подробный разбор **Argon2**, `CSP` и `nh3` санитизации.",
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.coins, 120)
+        post = Post.objects.get(author=self.user)
+
+        # Bookmark toggle
+        bm_resp = self.client.post(reverse("blog:bookmark", args=[post.slug]))
+        self.assertEqual(bm_resp.status_code, 200)
+        self.assertTrue(bm_resp.json()["bookmarked"])
+        self.assertTrue(PostBookmark.objects.filter(post=post, user=self.user).exists())
+
+        # Hidden post tag count check
+        secret_tag = Tag.objects.create(name="secret_only")
+        hidden_post = Post.objects.create(author=self.admin, title="Hidden Post", body_markdown="Secret body content over twenty.", is_hidden=True)
+        hidden_post.tags.add(secret_tag)
+        feed_resp = self.client.get(reverse("blog:list"))
+        self.assertNotContains(feed_resp, "#secret_only")
+
+        # Buy 7-day Premium (100 coins) & customize
+        buy_resp = self.client.post(reverse("gamification:buy_premium"), {"plan_key": "week"})
+        self.assertEqual(buy_resp.status_code, 302)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.coins, 20)
+        self.assertTrue(self.user.is_premium_active)
+
+        self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "premium",
+                "premium_badge": "frost",
+                "premium_frame": "ice_edge",
+                "custom_status": "Secure by design",
+                "status_color": "ice",
+                "highlight_style": "ice",
+                "pinned_post": str(post.pk),
+            },
+        )
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.active_badge_label, "❄ FROST")
+        self.assertEqual(self.user.active_pinned_post, post)
+
+    def test_banned_user_json_api_returns_403(self) -> None:
+        post = Post.objects.create(author=self.admin, title="Public Post Title", body_markdown="Some long public markdown body content.")
+        self.client.force_login(self.user)
+        self.user.is_banned = True
+        self.user.save(update_fields=["is_banned"])
+        resp = self.client.post(reverse("blog:like", args=[post.slug]), HTTP_ACCEPT="application/json")
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("error", resp.json())
+
+    def test_threaded_comments_and_cross_post_guard(self) -> None:
+        post1 = Post.objects.create(author=self.user, title="First Post Title", body_markdown="Body content more than twenty chars.")
+        post2 = Post.objects.create(author=self.mod, title="Second Post Title", body_markdown="Body content more than twenty chars.")
+        foreign_comment = Comment.objects.create(post=post2, author=self.mod, body_markdown="Foreign")
+
+        self.client.force_login(self.user)
+        self.client.post(
+            reverse("blog:comment", args=[post1.slug]),
+            {"body_markdown": "Attempt cross-post parent", "parent_id": str(foreign_comment.pk)},
+        )
+        self.assertEqual(Comment.objects.filter(post=post1).count(), 0)
+
+        self.client.post(reverse("blog:comment", args=[post1.slug]), {"body_markdown": "Root comment"})
+        root = Comment.objects.get(post=post1)
+        self.client.post(
+            reverse("blog:comment", args=[post1.slug]),
+            {"body_markdown": "Nested reply", "parent_id": str(root.pk)},
+        )
+        tree = build_comment_tree(list(Comment.objects.filter(post=post1).order_by("created_at")))
+        self.assertEqual(len(tree), 2)
+        self.assertEqual(tree[0]["depth"], 0)
+        self.assertEqual(tree[1]["depth"], 1)
+
+    def test_google_oauth_state_csrf_and_user_provisioning(self) -> None:
+        resp = self.client.get(reverse("accounts:google_callback"), {"state": "bad-state", "code": "abc"})
+        self.assertEqual(resp.status_code, 302)
+
+        new_user, err = resolve_or_create_google_user(
+            {
+                "sub": "google-sub-12345",
+                "email": "winter.dev@gmail.com",
+                "email_verified": True,
+                "name": "Winter Dev",
+                "picture": "https://lh3.googleusercontent.com/a/avatar123",
+            }
+        )
+        self.assertEqual(err, "")
+        self.assertIsNotNone(new_user)
+        self.assertEqual(new_user.google_sub, "google-sub-12345")
+        self.assertTrue(new_user.avatar_url.startswith("https://lh3.googleusercontent.com/"))
+
+        bad_user, bad_err = resolve_or_create_google_user(
+            {
+                "sub": "google-sub-999",
+                "email": "unverified@gmail.com",
+                "email_verified": False,
+            }
+        )
+        self.assertIsNone(bad_user)
+        self.assertTrue(bool(bad_err))
+
+        login_redirect = self.client.get(reverse("accounts:google_login"))
+        self.assertEqual(login_redirect.status_code, 302)
+        state = self.client.session["google_oauth_state"]
+        with patch(
+            "apps.accounts.views.exchange_google_code",
+            return_value={
+                "sub": "google-sub-12345",
+                "email": "winter.dev@gmail.com",
+                "email_verified": True,
+                "name": "Winter Dev",
+                "picture": "https://lh3.googleusercontent.com/a/avatar123",
+            },
+        ):
+            cb = self.client.get(reverse("accounts:google_callback"), {"state": state, "code": "valid-code"})
+            self.assertEqual(cb.status_code, 302)
+            self.assertEqual(int(self.client.session["_auth_user_id"]), new_user.pk)
+
+    def test_moderation_panel_permissions_and_actions(self) -> None:
+        Post.objects.create(author=self.user, title="Мониторинг и логи", body_markdown="Тестовая статья для проверки метрик.")
+
+        guest_home = self.client.get(reverse("core:home"))
+        self.assertNotContains(guest_home, "/panel/")
+
+        self.client.force_login(self.user)
+        user_home = self.client.get(reverse("core:home"))
+        self.assertNotContains(user_home, "/panel/")
+        self.assertEqual(self.client.get(reverse("moderation:panel")).status_code, 403)
+
+        self.client.force_login(self.mod)
+        mod_home = self.client.get(reverse("core:home"))
+        self.assertNotContains(mod_home, "/panel/")
+        self.assertEqual(self.client.get(reverse("moderation:panel")).status_code, 403)
+
+        self.client.force_login(self.admin)
+        admin_home = self.client.get(reverse("core:home"))
+        self.assertContains(admin_home, "/panel/")
+        ok = self.client.get(reverse("moderation:panel"))
+        self.assertEqual(ok.status_code, 200)
+        self.assertIn("metrics", ok.context)
+        self.assertEqual(ok.context["metrics"]["posts"]["total"], 1)
+        self.assertEqual(len(ok.context["daily_activity"]), 7)
+        self.assertContains(ok, "АКТИВНОСТЬ ЗА 7 ДНЕЙ")
+
+        self.client.post(reverse("moderation:grant_coins", args=[self.user.pk]), {"amount": "50"})
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.coins, 50)
+
+
+class WebSocketChatTests(TransactionTestCase):
+    def setUp(self) -> None:
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="ws_tester",
+            email="ws@v1forum.local",
+            password="Str0ng!WsPass#2026",
+        )
+
+    def test_websocket_chat_message_and_code_snippet(self) -> None:
+        client = Client()
+        client.force_login(self.user)
+        session_cookie = client.cookies["sessionid"].value
+
+        async def run_ws() -> None:
+            communicator = WebsocketCommunicator(
+                application,
+                "/ws/chat/global/",
+                headers=[
+                    (b"origin", b"http://testserver"),
+                    (b"cookie", f"sessionid={session_cookie}".encode("ascii")),
+                ],
+            )
+            connected, _ = await communicator.connect()
+            self.assertTrue(connected)
+
+            await communicator.send_json_to(
+                {
+                    "action": "message",
+                    "text": "Привет <script>alert(1)</script>",
+                    "code_snippet": "print('hello')",
+                    "code_language": "python",
+                }
+            )
+            response = await communicator.receive_json_from()
+            self.assertEqual(response["type"], "message")
+            self.assertEqual(response["data"]["username"], "ws_tester")
+            self.assertEqual(response["data"]["text"], "Привет <script>alert(1)</script>")
+            self.assertIn("codehilite", response["data"]["code_html"])
+            await communicator.disconnect()
+
+        async_to_sync(run_ws)()

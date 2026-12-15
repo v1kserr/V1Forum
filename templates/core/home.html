@@ -1,0 +1,154 @@
+{% extends "base.html" %}
+
+{% block title %}v1forum — Утилитарное IT-сообщество{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <!-- Hero Cube -->
+  <section class="bento-card bento-card-alt span-8">
+    <div class="card-kicker">
+      <span>IT COMMUNITY // WINTER CONCRETE</span>
+      <span>BUILD 1.1</span>
+    </div>
+    <h1 class="hero-title">Инженерные заметки, чистый Markdown и терминальный чат без визуального шума.</h1>
+    <p class="muted">
+      Утилитарная платформа для разработчиков и специалистов по безопасности. Пишите статьи с древовидным обсуждением,
+      обменивайтесь кодом в WebSocket-терминале, выполняйте квесты и открывайте зимнюю Premium-кастомизацию.
+    </p>
+    <div class="row-gap">
+      <a href="{% url 'blog:create' %}" class="btn btn-primary">
+        <svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>Написать статью</span>
+      </a>
+      <a href="{% url 'chat:room' %}" class="btn">
+        <svg class="icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>Открыть чат</span>
+      </a>
+      <a href="{% url 'core:about' %}" class="btn">О платформе</a>
+    </div>
+  </section>
+
+  <!-- Stats Cube -->
+  <section class="bento-card span-4">
+    <div class="card-kicker">
+      <span>ТЕЛЕМЕТРИЯ</span>
+      <span>SYS // OK</span>
+    </div>
+    <div class="stat-grid">
+      <div class="stat-cube">
+        <div class="stat-val">{{ stats.users_count }}</div>
+        <div class="stat-label">Участников</div>
+      </div>
+      <div class="stat-cube">
+        <div class="stat-val">{{ stats.posts_count }}</div>
+        <div class="stat-label">Статей</div>
+      </div>
+      <div class="stat-cube">
+        <div class="stat-val">{{ stats.comments_count }}</div>
+        <div class="stat-label">Комментариев</div>
+      </div>
+      <div class="stat-cube">
+        <div class="stat-val">{{ stats.chat_count }}</div>
+        <div class="stat-label">Строк в чате</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Active Quests Cube -->
+  <section class="bento-card span-4">
+    <div class="card-kicker">
+      <span>КВЕСТЫ И МОНЕТЫ</span>
+      <a href="{% url 'gamification:quests' %}">Все →</a>
+    </div>
+    <h2 class="card-title">Активные задания</h2>
+    {% for quest in active_quests %}
+      <div class="stat-cube">
+        <div class="row-between">
+          <span class="mono small fw-600">{{ quest.title }}</span>
+          <span class="coin-pill">+{{ quest.reward_coins }} ◈</span>
+        </div>
+        <div class="muted small mt-6">{{ quest.description }}</div>
+      </div>
+    {% empty %}
+      <p class="muted small">Квесты пока не добавлены.</p>
+    {% endfor %}
+  </section>
+
+  <!-- Chat Preview Cube -->
+  <section class="bento-card span-4">
+    <div class="card-kicker">
+      <span>ОБЩИЙ ЧАТ</span>
+      <a href="{% url 'chat:room' %}">Открыть →</a>
+    </div>
+    <h2 class="card-title">Последние сообщения</h2>
+    {% for msg in recent_chat %}
+      <div class="stat-cube {{ msg.author.active_highlight_class }}">
+        <div class="row-between small">
+          <span class="fw-600">@{{ msg.author.username }}</span>
+          <span class="mono muted">{{ msg.created_at|date:"H:i" }}</span>
+        </div>
+        <div class="small mt-6">{{ msg.text|default:"[Фрагмент кода]"|truncatechars:90 }}</div>
+      </div>
+    {% empty %}
+      <p class="muted small">В чате пока тихо. Напишите первым!</p>
+    {% endfor %}
+  </section>
+
+  <!-- Tags Cube -->
+  <section class="bento-card span-4">
+    <div class="card-kicker">
+      <span>ТЕГИ</span>
+      <a href="{% url 'blog:list' %}">Лента →</a>
+    </div>
+    <h2 class="card-title">Темы обсуждений</h2>
+    <div class="tag-list">
+      {% for tag in top_tags %}
+        <a href="{% url 'blog:list' %}?tag={{ tag.slug }}" class="tag-pill">#{{ tag.name }} ({{ tag.post_cnt }})</a>
+      {% empty %}
+        <p class="muted small">Теги появятся после первых публикаций.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- Latest Posts Grid -->
+  <section class="bento-card span-12">
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">ПУБЛИКАЦИИ</div>
+        <h2 class="card-title">Свежие статьи сообщества</h2>
+      </div>
+      <a href="{% url 'blog:list' %}" class="btn btn-sm">Все статьи →</a>
+    </div>
+
+    <div class="bento-grid">
+      {% for post in latest_posts %}
+        <article class="bento-card bento-card-alt span-6 {{ post.author.active_frame_class }}">
+          <div class="row-between small mono muted">
+            <span>
+              <a href="{% url 'accounts:profile' post.author.username %}">@{{ post.author.username }}</a>
+              {% if post.author.active_badge_label %}
+                <span class="premium-badge">{{ post.author.active_badge_label }}</span>
+              {% endif %}
+            </span>
+            <span>{{ post.created_at|date:"d.m.Y H:i" }}</span>
+          </div>
+          <h3 class="card-title">
+            <a href="{{ post.get_absolute_url }}">{{ post.title }}</a>
+          </h3>
+          <div class="tag-list">
+            {% for tag in post.tags.all %}
+              <a href="{% url 'blog:list' %}?tag={{ tag.slug }}" class="tag-pill">#{{ tag.name }}</a>
+            {% endfor %}
+          </div>
+          <div class="row-between small mono muted">
+            <span>♥ {{ post.likes_count }} · 💬 {{ post.comments_total }} · 👁 {{ post.views_count }}</span>
+            <a href="{{ post.get_absolute_url }}">Читать →</a>
+          </div>
+        </article>
+      {% empty %}
+        <div class="span-12 muted">Пока нет ни одной статьи. Станьте первым автором!</div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

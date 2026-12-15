@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+
+{% block title %}{{ post.title }} — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <article class="bento-card span-12 {{ post.author.active_frame_class }}">
+    <div class="row-between small mono muted">
+      <div class="row-gap">
+        <a href="{% url 'accounts:profile' post.author.username %}">@{{ post.author.username }}</a>
+        {% if post.author.is_moderator_or_admin %}
+          <span class="mod-badge">{{ post.author.get_role_display|upper }}</span>
+        {% endif %}
+        {% if post.author.active_badge_label %}
+          <span class="premium-badge">{{ post.author.active_badge_label }}</span>
+        {% endif %}
+        {% if post.author.active_custom_status %}
+          <span class="custom-status-pill {{ post.author.active_status_color_class }}">{{ post.author.active_custom_status }}</span>
+        {% endif %}
+      </div>
+      <span>{{ post.created_at|date:"d.m.Y H:i" }} · 👁 {{ post.views_count }}</span>
+    </div>
+
+    <h1 class="hero-title">{{ post.title }}</h1>
+
+    <div class="tag-list">
+      {% for tag in post.tags.all %}
+        <a href="{% url 'blog:list' %}?tag={{ tag.slug }}" class="tag-pill">#{{ tag.name }}</a>
+      {% endfor %}
+    </div>
+
+    <div class="markdown-body">
+      {{ post.body_html|safe }}
+    </div>
+
+    <div class="row-between mt-12">
+      <div class="row-gap">
+        {% if user.is_authenticated %}
+          <button
+            type="button"
+            id="post-like-btn"
+            data-like-url="{% url 'blog:like' post.slug %}"
+            class="btn btn-sm {% if user_liked %}btn-primary{% endif %}"
+          >
+            ♥ <span id="post-like-label">{% if user_liked %}Лайк поставлен{% else %}Нравится{% endif %}</span>
+            (<span id="post-like-count">{{ post.likes_count }}</span>)
+          </button>
+          <button
+            type="button"
+            id="post-bookmark-btn"
+            data-bookmark-url="{% url 'blog:bookmark' post.slug %}"
+            class="btn btn-sm {% if user_bookmarked %}btn-primary{% endif %}"
+          >
+            <span id="post-bookmark-label">{% if user_bookmarked %}В закладках{% else %}В закладки{% endif %}</span>
+          </button>
+          {% if user.pk == post.author_id and user.is_premium_active %}
+            <form method="post" action="{% url 'accounts:pin_post' post.slug %}" class="inline-form">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm">
+                {% if user.pinned_post_id == post.pk %}Открепить из профиля{% else %}Закрепить в профиле{% endif %}
+              </button>
+            </form>
+          {% endif %}
+        {% else %}
+          <a href="{% url 'accounts:login' %}" class="btn btn-sm">♥ Нравится ({{ post.likes_count }})</a>
+        {% endif %}
+      </div>
+
+      {% if user.is_authenticated and user.pk == post.author_id or user.is_authenticated and user.is_moderator_or_admin %}
+        <div class="row-gap">
+          <a href="{% url 'blog:edit' post.slug %}" class="btn btn-sm">Редактировать</a>
+          <form method="post" action="{% url 'blog:delete' post.slug %}" data-confirm="Удалить статью безвозвратно?" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-danger">Удалить</button>
+          </form>
+        </div>
+      {% endif %}
+    </div>
+  </article>
+
+  <section class="bento-card span-12">
+    <div class="card-kicker">ДРЕВОВИДНЫЕ КОММЕНТАРИИ ({{ comments_count }})</div>
+
+    {% if user.is_authenticated %}
+      <form method="post" action="{% url 'blog:comment' post.slug %}" id="comment-create-form">
+        {% csrf_token %}
+        <input type="hidden" name="parent_id" id="comment-parent-id" value="">
+        <div id="reply-target-banner" class="reply-banner row-between" hidden>
+          <span>Ответ для <strong id="reply-target-name"></strong></span>
+          <button type="button" id="reply-cancel-btn" class="btn btn-sm">Отменить</button>
+        </div>
+        <div class="form-field">
+          <label for="{{ comment_form.body_markdown.id_for_label }}">{{ comment_form.body_markdown.label }}</label>
+          {{ comment_form.body_markdown }}
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Отправить комментарий</button>
+      </form>
+    {% else %}
+      <p class="muted small"><a href="{% url 'accounts:login' %}" class="mono">Войдите</a>, чтобы участвовать в обсуждении.</p>
+    {% endif %}
+
+    {% for node in comment_tree %}
+      <div class="comment-card {{ node.depth_class }} {{ node.comment.author.active_highlight_class }}">
+        <div class="chat-item-head">
+          <div class="row-gap">
+            <a href="{% url 'accounts:profile' node.comment.author.username %}" class="mono fw-600">@{{ node.comment.author.username }}</a>
+            {% if node.comment.author.is_moderator_or_admin %}
+              <span class="mod-badge">MOD</span>
+            {% endif %}
+            {% if node.comment.author.active_badge_label %}
+              <span class="premium-badge">{{ node.comment.author.active_badge_label }}</span>
+            {% endif %}
+            {% if node.comment.author.active_custom_status %}
+              <span class="custom-status-pill {{ node.comment.author.active_status_color_class }}">{{ node.comment.author.active_custom_status }}</span>
+            {% endif %}
+          </div>
+          <div class="row-gap">
+            <span class="mono small muted">{{ node.comment.created_at|date:"d.m.Y H:i" }}</span>
+            {% if user.is_authenticated %}
+              <button
+                type="button"
+                class="btn btn-sm"
+                data-reply-id="{{ node.comment.pk }}"
+                data-reply-author="{{ node.comment.author.username }}"
+              >
+                Ответить
+              </button>
+            {% endif %}
+          </div>
+        </div>
+        <div class="markdown-body">{{ node.comment.body_html|safe }}</div>
+      </div>
+    {% empty %}
+      <p class="muted small">Комментариев пока нет.</p>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

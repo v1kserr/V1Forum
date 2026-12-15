@@ -401,6 +401,7 @@ class SecurityAndCoreTests(TestCase):
         self.assertEqual(editor_resp.status_code, 200)
         self.assertContains(editor_resp, "Инструменты и шпаргалка")
         self.assertContains(editor_resp, 'data-md-action="code_block"')
+        self.assertContains(editor_resp, "editor.js?v=")
 
 
 class WebSocketChatTests(TransactionTestCase):

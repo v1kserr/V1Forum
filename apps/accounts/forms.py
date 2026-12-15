@@ -5,7 +5,7 @@ from django.contrib.auth.forms import UserCreationForm
 
 from apps.accounts.image_utils import process_avatar_upload
 from apps.accounts.models import User
-from apps.blog.models import Post
+from apps.blog.models import Post, Tag
 
 
 class RegisterForm(UserCreationForm):
@@ -170,3 +170,23 @@ class PremiumCustomizationForm(forms.ModelForm):
 
     def clean_custom_status(self) -> str:
         return self.cleaned_data.get("custom_status", "").strip()
+
+
+class RecommendationSettingsForm(forms.ModelForm):
+    preferred_tags = forms.ModelMultipleChoiceField(
+        queryset=Tag.objects.none(),
+        required=False,
+        label="Интересующие теги",
+        widget=forms.CheckboxSelectMultiple,
+    )
+
+    class Meta:
+        model = User
+        fields = ("recommendation_mode", "preferred_tags")
+        labels = {
+            "recommendation_mode": "Алгоритм рекомендаций",
+        }
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["preferred_tags"].queryset = Tag.objects.order_by("name")

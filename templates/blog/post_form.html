@@ -2,46 +2,130 @@
 {% load static %}
 
 {% block title %}{% if is_edit %}Редактирование{% else %}Новая статья{% endif %} — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
 
 {% block content %}
 <div class="bento-grid">
   <section class="bento-card span-12">
-    <div class="card-kicker">MARKDOWN EDITOR // SAFE SANITIZED PREVIEW</div>
-    <h1 class="card-title">{% if is_edit %}Редактировать статью{% else %}Создать статью{% endif %}</h1>
-
-    <form method="post">
-      {% csrf_token %}
-      <div class="form-field">
-        <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
-        {{ form.title }}
-        {{ form.title.errors }}
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">ПУБЛИКАЦИЯ // ВИЗУАЛЬНЫЙ MARKDOWN-РЕДАКТОР</div>
+        <h1 class="card-title">{% if is_edit %}Редактировать статью{% else %}Создать статью{% endif %}</h1>
       </div>
-
-      <div class="form-field">
-        <label for="{{ form.tags_input.id_for_label }}">{{ form.tags_input.label }}</label>
-        {{ form.tags_input }}
-        {{ form.tags_input.errors }}
+      <div class="row-gap">
+        <button type="button" id="tab-btn-editor" data-editor-tab="editor" class="btn btn-sm btn-primary">Редактор и превью</button>
+        <button type="button" id="tab-btn-tools" data-editor-tab="tools" class="btn btn-sm">Инструменты и шпаргалка</button>
       </div>
+    </div>
 
-      <div class="editor-split form-field">
-        <div>
-          <label for="{{ form.body_markdown.id_for_label }}">{{ form.body_markdown.label }}</label>
-          {{ form.body_markdown }}
-          {{ form.body_markdown.errors }}
+    <!-- Tools / Cheatsheet Tab -->
+    <div data-editor-pane="tools" hidden>
+      <div class="bento-grid">
+        <div class="bento-card bento-card-alt span-4">
+          <div class="card-kicker">СТРУКТУРА</div>
+          <h2 class="card-title">Заголовки и акценты</h2>
+          <p class="small muted">Нажмите любую кнопку, чтобы вставить готовый шаблон в вашу статью.</p>
+          <div class="row-gap">
+            <button type="button" class="btn btn-sm" data-md-snippet="## Заголовок раздела&#10;&#10;Основной текст абзаца.">+ Раздел H2</button>
+            <button type="button" class="btn btn-sm" data-md-snippet="> **Важно:** ключевой вывод или предупреждение.">+ Цитата</button>
+            <button type="button" class="btn btn-sm" data-md-snippet="- Первый пункт&#10;- Второй пункт&#10;- Третий пункт">+ Список</button>
+          </div>
         </div>
-        <div>
-          <label>Предпросмотр в реальном времени</label>
-          <div id="md-preview" data-preview-url="{% url 'core:markdown_preview' %}" class="preview-pane markdown-body">
-            Предпросмотр появится по мере ввода...
+
+        <div class="bento-card bento-card-alt span-4">
+          <div class="card-kicker">КОД И ТЕРМИНАЛ</div>
+          <h2 class="card-title">Листинги с подсветкой</h2>
+          <p class="small muted">Подсветка синтаксиса и кнопка «Копировать» добавляются автоматически.</p>
+          <div class="row-gap">
+            <button type="button" class="btn btn-sm" data-md-snippet="```python&#10;def main():&#10;    print('Hello v1forum')&#10;```">+ Python блок</button>
+            <button type="button" class="btn btn-sm" data-md-snippet="```bash&#10;sudo systemctl status nginx&#10;```">+ Bash блок</button>
+            <button type="button" class="btn btn-sm" data-md-snippet="```sql&#10;SELECT id, title FROM posts ORDER BY created_at DESC LIMIT 10;&#10;```">+ SQL блок</button>
+          </div>
+        </div>
+
+        <div class="bento-card bento-card-alt span-4">
+          <div class="card-kicker">ТАБЛИЦЫ И ССЫЛКИ</div>
+          <h2 class="card-title">Сравнения и источники</h2>
+          <p class="small muted">Удобно для бенчмарков, сравнений стека и ссылок на документацию.</p>
+          <div class="row-gap">
+            <button type="button" class="btn btn-sm" data-md-snippet="| Инструмент | Скорость | Примечание |&#10;| --- | --- | --- |&#10;| Django | Высокая | ORM + Security |&#10;| Channels | Realtime | WebSockets |">+ Таблица</button>
+            <button type="button" class="btn btn-sm" data-md-snippet="[Документация проекта](https://example.com)">+ Ссылка</button>
+            <button type="button" class="btn btn-sm" data-md-snippet="## Итоги&#10;&#10;1. Первый вывод&#10;2. Второй вывод">+ Итоги</button>
           </div>
         </div>
       </div>
+    </div>
 
-      <div class="row-gap">
-        <button type="submit" class="btn btn-primary">{% if is_edit %}Сохранить изменения{% else %}Опубликовать{% endif %}</button>
-        <a href="{% url 'blog:list' %}" class="btn">Отмена</a>
-      </div>
-    </form>
+    <!-- Main Editor + Live Preview Tab -->
+    <div data-editor-pane="editor">
+      <form method="post" id="post-editor-form">
+        {% csrf_token %}
+        <div class="bento-grid mb-12">
+          <div class="span-8">
+            <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+            {{ form.title }}
+            {{ form.title.errors }}
+          </div>
+          <div class="span-4">
+            <label for="{{ form.tags_input.id_for_label }}">{{ form.tags_input.label }}</label>
+            {{ form.tags_input }}
+            {{ form.tags_input.errors }}
+          </div>
+        </div>
+
+        <div class="editor-toolbar">
+          <button type="button" class="btn btn-sm" data-md-action="h2" title="Заголовок">H2</button>
+          <button type="button" class="btn btn-sm" data-md-action="h3" title="Подзаголовок">H3</button>
+          <button type="button" class="btn btn-sm" data-md-action="bold" title="Жирный"><strong>B</strong></button>
+          <button type="button" class="btn btn-sm" data-md-action="italic" title="Курсив"><em>I</em></button>
+          <button type="button" class="btn btn-sm" data-md-action="ul" title="Маркированный список">• Список</button>
+          <button type="button" class="btn btn-sm" data-md-action="ol" title="Нумерованный список">1. Список</button>
+          <button type="button" class="btn btn-sm" data-md-action="quote" title="Цитата">❝ Цитата</button>
+          <button type="button" class="btn btn-sm" data-md-action="link" title="Ссылка">Ссылка</button>
+          <button type="button" class="btn btn-sm" data-md-action="table" title="Таблица">Таблица</button>
+          <button type="button" class="btn btn-sm" data-md-action="inline_code" title="Код в строке">`Код`</button>
+          <select id="toolbar-code-lang" aria-label="Язык блока кода">
+            {% for key, label in code_languages %}
+              <option value="{{ key }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button type="button" class="btn btn-sm" data-md-action="code_block">+ Блок кода</button>
+        </div>
+
+        <div class="editor-split form-field">
+          <div>
+            <label for="{{ form.body_markdown.id_for_label }}">{{ form.body_markdown.label }}</label>
+            {{ form.body_markdown }}
+            {{ form.body_markdown.errors }}
+          </div>
+          <div>
+            <label>Предпросмотр в реальном времени</label>
+            <div
+              id="md-preview"
+              data-preview-url="{% url 'core:markdown_preview' %}"
+              data-is-edit="{% if is_edit %}1{% else %}0{% endif %}"
+              class="preview-pane markdown-body"
+            >
+              Предпросмотр появится по мере ввода...
+            </div>
+          </div>
+        </div>
+
+        <div class="row-between">
+          <div class="row-gap mono small muted">
+            <span id="editor-stats">0 слов</span>
+            {% if not is_edit %}
+              <span id="draft-status"></span>
+              <button type="button" id="clear-draft-btn" class="btn btn-sm">Очистить черновик</button>
+            {% endif %}
+          </div>
+          <div class="row-gap">
+            <a href="{% url 'blog:list' %}" class="btn">Отмена</a>
+            <button type="submit" class="btn btn-primary">{% if is_edit %}Сохранить изменения{% else %}Опубликовать{% endif %}</button>
+          </div>
+        </div>
+      </form>
+    </div>
   </section>
 </div>
 {% endblock %}

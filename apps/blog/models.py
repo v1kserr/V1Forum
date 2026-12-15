@@ -1,8 +1,11 @@
+import html
+import re
 import secrets
 
 from django.conf import settings
 from django.db import models
 from django.urls import reverse
+from django.utils.html import strip_tags
 from django.utils.text import slugify
 
 from apps.core.markdown_utils import render_safe_markdown
@@ -69,6 +72,14 @@ class Post(models.Model):
 
     def get_absolute_url(self) -> str:
         return reverse("blog:detail", kwargs={"slug": self.slug})
+
+    @property
+    def seo_description(self) -> str:
+        plain = html.unescape(strip_tags(self.body_html or ""))
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if len(plain) <= 155:
+            return plain
+        return plain[:152].rstrip() + "..."
 
     def __str__(self) -> str:
         return self.title

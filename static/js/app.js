@@ -122,4 +122,27 @@
       });
     }
   }
+
+  // 1-click Copy button on code blocks
+  document.querySelectorAll(".codehilite").forEach(function (block) {
+    if (block.querySelector(".copy-code-btn")) return;
+    const pre = block.querySelector("pre");
+    if (!pre || !navigator.clipboard) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-sm copy-code-btn";
+    btn.textContent = "Копировать";
+    btn.addEventListener("click", async function () {
+      try {
+        await navigator.clipboard.writeText(pre.textContent || "");
+        btn.textContent = "Скопировано ✓";
+        setTimeout(function () {
+          btn.textContent = "Копировать";
+        }, 1600);
+      } catch (_err) {
+        btn.textContent = "Ошибка";
+      }
+    });
+    block.appendChild(btn);
+  });
 })();

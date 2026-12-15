@@ -83,6 +83,29 @@
       {% endif %}
     </section>
 
+    <section class="bento-card span-12" id="recommendations">
+      <div class="card-kicker">FEED // RECOMMENDATIONS</div>
+      <h2 class="card-title">Настройка рекомендаций и тем</h2>
+      <p class="muted small">Выберите интересующие теги и режим ленты — главная страница и вкладка «Рекомендации» подстроятся под вас.</p>
+      <form method="post" action="{% url 'accounts:settings' %}">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="recommendations">
+        <div class="form-field">
+          <label for="{{ recommendation_form.recommendation_mode.id_for_label }}">{{ recommendation_form.recommendation_mode.label }}</label>
+          {{ recommendation_form.recommendation_mode }}
+          {{ recommendation_form.recommendation_mode.errors }}
+        </div>
+        <div class="form-field">
+          <label>{{ recommendation_form.preferred_tags.label }}</label>
+          <div class="tag-checkbox-grid">
+            {{ recommendation_form.preferred_tags }}
+          </div>
+          {{ recommendation_form.preferred_tags.errors }}
+        </div>
+        <button type="submit" class="btn btn-primary">Сохранить рекомендации</button>
+      </form>
+    </section>
+
     <section class="bento-card span-12">
       <div class="card-kicker">SECURITY // PASSWORD</div>
       <h2 class="card-title">{% if user.has_usable_password %}Смена пароля{% else %}Установка пароля{% endif %}</h2>

@@ -8,6 +8,7 @@ from django.views.decorators.http import require_POST
 
 from apps.accounts.models import User
 from apps.blog.models import Comment, Post, Tag
+from apps.blog.recommendations import get_recommended_posts
 from apps.chat.models import ChatMessage
 from apps.core.markdown_utils import render_safe_markdown
 from apps.core.ratelimit import check_rate_limit
@@ -33,6 +34,11 @@ def home_view(request: HttpRequest) -> HttpResponse:
     )
     recent_chat.reverse()
 
+    recommended_posts = list(get_recommended_posts(request.user, limit=4))
+    preferred_tags = []
+    if request.user.is_authenticated:
+        preferred_tags = list(request.user.preferred_tags.all())
+
     stats = {
         "users_count": User.objects.filter(is_banned=False).count(),
         "posts_count": Post.objects.filter(is_hidden=False).count(),
@@ -44,6 +50,8 @@ def home_view(request: HttpRequest) -> HttpResponse:
         "core/home.html",
         {
             "latest_posts": latest_posts,
+            "recommended_posts": recommended_posts,
+            "preferred_tags": preferred_tags,
             "top_tags": top_tags,
             "active_quests": active_quests,
             "recent_chat": recent_chat,

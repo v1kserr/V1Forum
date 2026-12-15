@@ -56,10 +56,55 @@
     </div>
   </section>
 
-  <!-- System Health + 7-Day Activity -->
+  <!-- System Health + 7-Day Activity Chart -->
   <section class="bento-card span-8">
     <div class="card-kicker">АКТИВНОСТЬ ЗА 7 ДНЕЙ</div>
-    <h2 class="card-title">Динамика контента и регистраций</h2>
+    <h2 class="card-title">График активности и публикаций</h2>
+
+    <div class="chart-box">
+      <svg viewBox="0 0 700 210" class="monitoring-svg" role="img" aria-label="График активности за 7 дней">
+        <!-- Grid lines -->
+        <line x1="{{ chart.x_start }}" y1="{{ chart.y_top }}" x2="{{ chart.x_end }}" y2="{{ chart.y_top }}" stroke="#2A2E34" stroke-width="1" stroke-dasharray="3 3" />
+        <line x1="{{ chart.x_start }}" y1="{{ chart.y_mid }}" x2="{{ chart.x_end }}" y2="{{ chart.y_mid }}" stroke="#2A2E34" stroke-width="1" stroke-dasharray="3 3" />
+        <line x1="{{ chart.x_start }}" y1="{{ chart.y_base }}" x2="{{ chart.x_end }}" y2="{{ chart.y_base }}" stroke="#3C424A" stroke-width="1" />
+
+        <!-- Y-axis labels -->
+        <text x="6" y="{{ chart.y_top|add:4 }}" fill="#6E7580" font-size="10" font-family="monospace">{{ chart.max_val }}</text>
+        <text x="6" y="{{ chart.y_mid|add:4 }}" fill="#6E7580" font-size="10" font-family="monospace">{{ chart.mid_val }}</text>
+        <text x="6" y="{{ chart.y_base }}" fill="#6E7580" font-size="10" font-family="monospace">0</text>
+
+        <!-- Total activity subtle bars + area -->
+        <polygon points="{{ chart.area_polygon }}" fill="#A3B8CC" fill-opacity="0.10" />
+        {% for node in chart.nodes %}
+          <rect x="{{ node.bar_x }}" y="{{ node.bar_y }}" width="12" height="{{ node.bar_h }}" fill="#2A323D" rx="2">
+            <title>{{ node.tooltip }}</title>
+          </rect>
+        {% endfor %}
+
+        <!-- Series polylines -->
+        <polyline fill="none" stroke="#6E7580" stroke-width="1.5" stroke-dasharray="4 3" points="{{ chart.chat_polyline }}" />
+        <polyline fill="none" stroke="#E4E6EB" stroke-width="1.8" points="{{ chart.posts_polyline }}" />
+        <polyline fill="none" stroke="#A3B8CC" stroke-width="2.2" points="{{ chart.total_polyline }}" />
+
+        <!-- Data points + X labels -->
+        {% for node in chart.nodes %}
+          <circle cx="{{ node.x }}" cy="{{ node.y_total }}" r="4" fill="#121315" stroke="#A3B8CC" stroke-width="2">
+            <title>{{ node.tooltip }}</title>
+          </circle>
+          <circle cx="{{ node.x }}" cy="{{ node.y_posts }}" r="3" fill="#E4E6EB">
+            <title>{{ node.tooltip }}</title>
+          </circle>
+          <text x="{{ node.x }}" y="202" text-anchor="middle" fill="#9CA3AF" font-size="10" font-family="monospace">{{ node.label }}</text>
+        {% endfor %}
+      </svg>
+
+      <div class="chart-legend">
+        <span><i class="legend-dot legend-total"></i>Всего событий</span>
+        <span><i class="legend-dot legend-posts"></i>Новые посты</span>
+        <span><i class="legend-dot legend-chat"></i>Сообщения чата</span>
+      </div>
+    </div>
+
     <div class="table-scroll">
       <table class="data-table">
         <thead>
@@ -69,7 +114,7 @@
             <th>Комм.</th>
             <th>Чат</th>
             <th>Новые юзеры</th>
-            <th>Интенсивность</th>
+            <th>Всего</th>
           </tr>
         </thead>
         <tbody>
@@ -80,9 +125,7 @@
               <td class="mono small">{{ day.comments }}</td>
               <td class="mono small">{{ day.chat }}</td>
               <td class="mono small">+{{ day.users }}</td>
-              <td>
-                <progress class="quest-progress" value="{{ day.total }}" max="{{ day.max_total }}"></progress>
-              </td>
+              <td class="mono small fw-600">{{ day.total }}</td>
             </tr>
           {% endfor %}
         </tbody>

@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Статьи — v1forum{% endblock %}
+{% block meta_robots %}{% if noindex %}noindex, follow{% else %}index, follow{% endif %}{% endblock %}
 
 {% block content %}
 <div class="bento-grid">
@@ -20,10 +21,12 @@
       <input type="text" name="q" value="{{ query }}" placeholder="Поиск по заголовку и коду..." class="mono-input">
       <select name="sort">
         <option value="new" {% if sort == "new" %}selected{% endif %}>Сначала новые</option>
+        <option value="recommended" {% if sort == "recommended" %}selected{% endif %}>Рекомендации для вас</option>
         <option value="top" {% if sort == "top" %}selected{% endif %}>По лайкам</option>
       </select>
       <button type="submit" class="btn">Найти</button>
       {% if user.is_authenticated %}
+        <a href="{% url 'accounts:settings' %}#recommendations" class="btn">Настроить рекомендации</a>
         <a href="{% url 'blog:list' %}?bookmarked=1" class="btn {% if bookmarked_only %}btn-primary{% endif %}">Закладки</a>
       {% endif %}
       {% if active_tag or query or bookmarked_only %}

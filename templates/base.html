@@ -5,7 +5,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}v1forum — IT-сообщество{% endblock %}</title>
-  <meta name="description" content="{% block meta_description %}Утилитарная IT-платформа: статьи в Markdown, терминальный WebSocket-чат с кодом, квесты и строгая безопасность.{% endblock %}">
+  <meta name="description" content="{% block meta_description %}Утилитарная IT-платформа: статьи в Markdown, живой чат с кодом, квесты и строгая безопасность.{% endblock %}">
+  <meta name="robots" content="{% block meta_robots %}index, follow{% endblock %}">
+  <link rel="canonical" href="{% block canonical_url %}{{ canonical_url }}{% endblock %}">
+  <meta property="og:site_name" content="v1forum">
+  <meta property="og:type" content="{% block og_type %}website{% endblock %}">
+  <meta property="og:title" content="{% block og_title %}v1forum — IT-сообщество{% endblock %}">
+  <meta property="og:description" content="{% block og_description %}Утилитарная IT-платформа: статьи в Markdown, живой чат с кодом, квесты и строгая безопасность.{% endblock %}">
+  <meta property="og:url" content="{% block og_url %}{{ canonical_url }}{% endblock %}">
+  <meta name="twitter:card" content="summary">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <link rel="stylesheet" href="{% static 'css/main.css' %}">
   {% block extra_head %}{% endblock %}

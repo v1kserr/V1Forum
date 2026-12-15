@@ -4,11 +4,13 @@ from django.contrib import admin
 from django.contrib.sitemaps.views import sitemap
 from django.urls import include, path
 
-from apps.blog.sitemaps import PostSitemap
+from apps.blog.sitemaps import PostSitemap, StaticViewSitemap, TagSitemap
 from apps.core.views import robots_txt
 
 sitemaps = {
+    "static": StaticViewSitemap,
     "posts": PostSitemap,
+    "tags": TagSitemap,
 }
 
 urlpatterns = [

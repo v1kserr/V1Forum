@@ -1,3 +1,5 @@
+import json
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -10,6 +12,8 @@ from django.views.decorators.http import require_POST
 
 from apps.blog.forms import CommentForm, PostForm
 from apps.blog.models import Comment, Post, PostBookmark, PostLike, Tag, build_comment_tree
+from apps.blog.recommendations import get_recommended_posts
+from apps.core.markdown_utils import ALLOWED_CODE_LANGUAGES
 from apps.core.ratelimit import check_rate_limit
 from apps.gamification.services import QuestEngine
 
@@ -24,7 +28,7 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
         Post.objects.filter(is_hidden=False)
         .select_related("author")
         .prefetch_related("tags")
-        .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False)))
+        .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False), distinct=True))
     )
     active_tag = None
     if tag_slug:
@@ -34,7 +38,10 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
         posts_qs = posts_qs.filter(bookmarks__user=request.user)
     if query:
         posts_qs = posts_qs.filter(Q(title__icontains=query) | Q(body_markdown__icontains=query))
-    if sort == "top":
+
+    if sort == "recommended":
+        posts_qs = get_recommended_posts(request.user, base_qs=posts_qs)
+    elif sort == "top":
         posts_qs = posts_qs.order_by("-likes_count", "-created_at")
     else:
         sort = "new"
@@ -58,6 +65,7 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
             "query": query,
             "sort": sort,
             "bookmarked_only": bookmarked_only,
+            "noindex": bool(query or bookmarked_only),
         },
     )
 
@@ -85,6 +93,35 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
         user_liked = PostLike.objects.filter(post=post, user=request.user).exists()
         user_bookmarked = PostBookmark.objects.filter(post=post, user=request.user).exists()
 
+    post_url = request.build_absolute_uri(post.get_absolute_url())
+    json_ld_obj = {
+        "@context": "https://schema.org",
+        "@type": "DiscussionForumPosting",
+        "headline": post.title,
+        "description": post.seo_description,
+        "url": post_url,
+        "datePublished": post.created_at.isoformat(),
+        "dateModified": post.updated_at.isoformat(),
+        "author": {
+            "@type": "Person",
+            "name": post.author.display_name or post.author.username,
+            "url": request.build_absolute_uri(f"/accounts/u/{post.author.username}/"),
+        },
+        "interactionStatistic": [
+            {
+                "@type": "InteractionCounter",
+                "interactionType": "https://schema.org/LikeAction",
+                "userInteractionCount": post.likes_count,
+            },
+            {
+                "@type": "InteractionCounter",
+                "interactionType": "https://schema.org/CommentAction",
+                "userInteractionCount": len(comments),
+            },
+        ],
+    }
+    json_ld = json.dumps(json_ld_obj, ensure_ascii=False).replace("</", "<\\/")
+
     return render(
         request,
         "blog/post_detail.html",
@@ -95,6 +132,8 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
             "comment_form": CommentForm(),
             "user_liked": user_liked,
             "user_bookmarked": user_bookmarked,
+            "json_ld": json_ld,
+            "post_canonical_url": post_url,
         },
     )
 
@@ -121,7 +160,11 @@ def post_create_view(request: HttpRequest) -> HttpResponse:
     else:
         form = PostForm()
 
-    return render(request, "blog/post_form.html", {"form": form, "is_edit": False})
+    return render(
+        request,
+        "blog/post_form.html",
+        {"form": form, "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
+    )
 
 
 @login_required
@@ -141,7 +184,11 @@ def post_edit_view(request: HttpRequest, slug: str) -> HttpResponse:
         existing_tags = ", ".join(post.tags.values_list("name", flat=True))
         form = PostForm(instance=post, initial={"tags_input": existing_tags})
 
-    return render(request, "blog/post_form.html", {"form": form, "post": post, "is_edit": True})
+    return render(
+        request,
+        "blog/post_form.html",
+        {"form": form, "post": post, "is_edit": True, "code_languages": ALLOWED_CODE_LANGUAGES},
+    )
 
 
 @login_required

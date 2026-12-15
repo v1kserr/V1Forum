@@ -13,6 +13,7 @@ from apps.accounts.forms import (
     LoginForm,
     PremiumCustomizationForm,
     ProfileSettingsForm,
+    RecommendationSettingsForm,
     RegisterForm,
 )
 from apps.accounts.models import User
@@ -212,6 +213,7 @@ def settings_view(request: HttpRequest) -> HttpResponse:
     user: User = request.user
     profile_form = ProfileSettingsForm(instance=user)
     premium_form = PremiumCustomizationForm(instance=user, user=user)
+    recommendation_form = RecommendationSettingsForm(instance=user)
     password_form = _password_form_for_user(user)
 
     if request.method == "POST":
@@ -231,6 +233,7 @@ def settings_view(request: HttpRequest) -> HttpResponse:
                             {
                                 "profile_form": profile_form,
                                 "premium_form": premium_form,
+                                "recommendation_form": recommendation_form,
                                 "password_form": password_form,
                             },
                             status=429,
@@ -267,6 +270,13 @@ def settings_view(request: HttpRequest) -> HttpResponse:
                 messages.success(request, "Пароль успешно обновлён.")
                 return redirect("accounts:settings")
 
+        elif action == "recommendations":
+            recommendation_form = RecommendationSettingsForm(request.POST, instance=user)
+            if recommendation_form.is_valid():
+                recommendation_form.save()
+                messages.success(request, "Настройки рекомендаций сохранены.")
+                return redirect("accounts:settings")
+
         elif action == "premium":
             if not user.is_premium_active:
                 messages.error(request, "Кастомизация доступна только с активной подпиской Premium.")
@@ -283,6 +293,7 @@ def settings_view(request: HttpRequest) -> HttpResponse:
         {
             "profile_form": profile_form,
             "premium_form": premium_form,
+            "recommendation_form": recommendation_form,
             "password_form": password_form,
         },
     )

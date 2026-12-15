@@ -44,6 +44,12 @@ class User(AbstractUser):
         GRAPHITE_EDGE = "graphite_edge", "Двойной контур"
         GRID = "grid", "Индустриальный блок"
 
+    class RecommendationMode(models.TextChoices):
+        BALANCED = "balanced", "Сбалансированные (теги + популярное)"
+        TAGS_ONLY = "tags_only", "Только по моим тегам"
+        POPULAR = "popular", "Сначала популярные"
+        FRESH = "fresh", "Сначала свежие"
+
     username = models.CharField(
         max_length=24,
         unique=True,
@@ -63,6 +69,16 @@ class User(AbstractUser):
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
     avatar_url = models.URLField(max_length=500, blank=True, default="")
     snow_enabled = models.BooleanField(default=True)
+    preferred_tags = models.ManyToManyField(
+        "blog.Tag",
+        blank=True,
+        related_name="subscribed_users",
+    )
+    recommendation_mode = models.CharField(
+        max_length=16,
+        choices=RecommendationMode.choices,
+        default=RecommendationMode.BALANCED,
+    )
 
     # Premium & customization
     premium_until = models.DateTimeField(null=True, blank=True)

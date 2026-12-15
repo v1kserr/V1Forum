@@ -102,6 +102,57 @@ def _build_monitoring_context() -> dict:
         row["max_total"] = max_activity
         daily_activity.append(row)
 
+    # SVG chart geometry (700x210 viewBox)
+    chart_w = 700
+    pad_l, pad_r, pad_t, pad_b = 36, 18, 18, 28
+    plot_w = chart_w - pad_l - pad_r
+    plot_h = 210 - pad_t - pad_b
+    y_base = pad_t + plot_h
+    step_x = plot_w / max(1, len(daily_activity) - 1)
+
+    total_pts = []
+    posts_pts = []
+    chat_pts = []
+    chart_nodes = []
+    for idx, row in enumerate(daily_activity):
+        cx = round(pad_l + idx * step_x, 1)
+        cy_total = round(y_base - (row["total"] / max_activity) * plot_h, 1)
+        cy_posts = round(y_base - (row["posts"] / max_activity) * plot_h, 1)
+        cy_chat = round(y_base - (row["chat"] / max_activity) * plot_h, 1)
+        total_pts.append(f"{cx},{cy_total}")
+        posts_pts.append(f"{cx},{cy_posts}")
+        chat_pts.append(f"{cx},{cy_chat}")
+        chart_nodes.append(
+            {
+                "x": cx,
+                "y_total": cy_total,
+                "y_posts": cy_posts,
+                "y_chat": cy_chat,
+                "bar_x": round(cx - 6, 1),
+                "bar_h": round((row["total"] / max_activity) * plot_h, 1),
+                "bar_y": cy_total,
+                "label": row["date"].strftime("%d.%m"),
+                "tooltip": f"{row['date']:%d.%m}: всего {row['total']} (посты {row['posts']}, комм. {row['comments']}, чат {row['chat']})",
+                "total": row["total"],
+            }
+        )
+
+    area_pts = " ".join([f"{pad_l},{y_base}"] + total_pts + [f"{pad_l + plot_w},{y_base}"])
+    chart = {
+        "max_val": max_activity,
+        "mid_val": round(max_activity / 2, 1),
+        "y_top": pad_t,
+        "y_mid": round(pad_t + plot_h / 2, 1),
+        "y_base": y_base,
+        "x_start": pad_l,
+        "x_end": pad_l + plot_w,
+        "total_polyline": " ".join(total_pts),
+        "posts_polyline": " ".join(posts_pts),
+        "chat_polyline": " ".join(chat_pts),
+        "area_polygon": area_pts,
+        "nodes": chart_nodes,
+    }
+
     top_posts = (
         Post.objects.filter(is_hidden=False)
         .select_related("author")
@@ -153,6 +204,7 @@ def _build_monitoring_context() -> dict:
             },
         },
         "daily_activity": daily_activity,
+        "chart": chart,
         "top_posts": top_posts,
         "top_authors": top_authors,
     }

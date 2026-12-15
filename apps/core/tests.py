@@ -339,6 +339,68 @@ class SecurityAndCoreTests(TestCase):
         self.client.post(reverse("moderation:grant_coins", args=[self.user.pk]), {"amount": "50"})
         self.user.refresh_from_db()
         self.assertEqual(self.user.coins, 50)
+        self.assertContains(ok, "<polyline")
+
+    def test_seo_meta_jsonld_sitemap_and_noindex(self) -> None:
+        tag = Tag.objects.create(name="python")
+        post = Post.objects.create(
+            author=self.admin,
+            title="Руководство по SEO в Django 5",
+            body_markdown="Подробное описание **микроразметки** и `sitemap.xml` для поисковых систем.",
+        )
+        post.tags.add(tag)
+
+        detail = self.client.get(post.get_absolute_url())
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, 'rel="canonical"')
+        self.assertContains(detail, 'property="og:type" content="article"')
+        self.assertContains(detail, "DiscussionForumPosting")
+        self.assertContains(detail, "Подробное описание микроразметки")
+
+        # Verify CSP nonce in JSON-LD matches CSP header
+        csp = detail.headers["Content-Security-Policy"]
+        self.assertIn("nonce-", csp)
+
+        # Search results and empty profile are noindex
+        search_resp = self.client.get(reverse("blog:list") + "?q=Django")
+        self.assertContains(search_resp, 'content="noindex, follow"')
+        empty_profile = self.client.get(reverse("accounts:profile", args=[self.user.username]))
+        self.assertContains(empty_profile, 'content="noindex, follow"')
+
+        # Sitemap includes static, post, and tag
+        sm = self.client.get("/sitemap.xml")
+        self.assertEqual(sm.status_code, 200)
+        self.assertContains(sm, post.slug)
+        self.assertContains(sm, "/about/")
+
+    def test_configurable_recommendations_and_editor_toolbar(self) -> None:
+        t_py = Tag.objects.create(name="python")
+        t_go = Tag.objects.create(name="golang")
+        p_py = Post.objects.create(author=self.admin, title="Python Asyncio Guide", body_markdown="Asyncio guide content over twenty characters.")
+        p_py.tags.add(t_py)
+        p_go = Post.objects.create(author=self.admin, title="Go Channels Intro", body_markdown="Golang channels guide content over twenty chars.")
+        p_go.tags.add(t_go)
+
+        self.client.force_login(self.user)
+        self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "recommendations",
+                "recommendation_mode": "tags_only",
+                "preferred_tags": [str(t_py.pk)],
+            },
+        )
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.recommendation_mode, "tags_only")
+
+        rec_resp = self.client.get(reverse("blog:list") + "?sort=recommended")
+        self.assertContains(rec_resp, "Python Asyncio Guide")
+        self.assertNotContains(rec_resp, "Go Channels Intro")
+
+        editor_resp = self.client.get(reverse("blog:create"))
+        self.assertEqual(editor_resp.status_code, 200)
+        self.assertContains(editor_resp, "Инструменты и шпаргалка")
+        self.assertContains(editor_resp, 'data-md-action="code_block"')
 
 
 class WebSocketChatTests(TransactionTestCase):

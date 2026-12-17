@@ -26,9 +26,19 @@ def site_context(request: HttpRequest) -> Dict[str, Any]:
         "static_v": _STATIC_VERSION,
     }
     if request.user.is_authenticated:
+        from apps.notifications.models import Notification
+
         context["user_is_premium"] = request.user.is_premium_active
         context["snow_enabled"] = request.user.snow_enabled
+        context["ui_theme"] = request.user.theme_choice
+        context["ui_layout"] = request.user.layout_style
+        context["unread_notifications_count"] = Notification.objects.filter(
+            recipient=request.user, is_read=False
+        ).count()
     else:
         context["user_is_premium"] = False
         context["snow_enabled"] = True
+        context["ui_theme"] = "dark"
+        context["ui_layout"] = "bento"
+        context["unread_notifications_count"] = 0
     return context

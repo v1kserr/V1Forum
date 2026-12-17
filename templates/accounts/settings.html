@@ -1,93 +1,119 @@
 {% extends "base.html" %}
 
-{% block title %}Настройки профиля — v1forum{% endblock %}
+{% block title %}Настройки — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
 
 {% block content %}
 <div class="bento-grid">
-  <section class="bento-card span-6">
-    <div class="card-kicker">PROFILE // EDIT</div>
-    <h1 class="card-title">Профиль, аватар и данные</h1>
-
-    <div class="row-gap">
-      {% if user.effective_avatar_url %}
-        <img src="{{ user.effective_avatar_url }}" alt="{{ user.username }}" class="avatar-lg" referrerpolicy="no-referrer">
-      {% else %}
-        <div class="chat-avatar-badge avatar-lg">{{ user.username|slice:":2"|upper }}</div>
-      {% endif %}
+  <section class="bento-card span-12">
+    <div class="row-between">
       <div>
-        <div class="fw-600">{{ user.display_name|default:user.username }}</div>
-        <div class="mono small muted">@{{ user.username }}</div>
+        <div class="card-kicker">SETTINGS // ACCOUNT &amp; PREFERENCES</div>
+        <h1 class="card-title">Настройки аккаунта</h1>
       </div>
+      <a href="{% url 'accounts:profile' user.username %}" class="btn btn-sm">Мой профиль →</a>
     </div>
 
-    <form method="post" action="{% url 'accounts:settings' %}" enctype="multipart/form-data">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="profile">
-      {% for field in profile_form %}
-        {% if field.name == "snow_enabled" or field.name == "clear_avatar" %}
+    <div class="settings-tabs" role="tablist">
+      <button type="button" data-settings-tab="profile" class="btn btn-sm {% if active_tab == 'profile' or not active_tab %}btn-primary{% endif %}">Профиль</button>
+      <button type="button" data-settings-tab="appearance" class="btn btn-sm {% if active_tab == 'appearance' %}btn-primary{% endif %}">Внешний вид</button>
+      <button type="button" data-settings-tab="privacy" class="btn btn-sm {% if active_tab == 'privacy' %}btn-primary{% endif %}">Конфиденциальность</button>
+      <button type="button" data-settings-tab="recommendations" class="btn btn-sm {% if active_tab == 'recommendations' %}btn-primary{% endif %}">Рекомендации</button>
+      <button type="button" data-settings-tab="security" class="btn btn-sm {% if active_tab == 'security' %}btn-primary{% endif %}">Безопасность</button>
+      <button type="button" data-settings-tab="premium" class="btn btn-sm {% if active_tab == 'premium' %}btn-primary{% endif %}">Premium</button>
+    </div>
+
+    <!-- Tab 1: Profile & Avatar -->
+    <div data-settings-pane="profile" {% if active_tab and active_tab != 'profile' %}hidden{% endif %}>
+      <div class="row-gap mb-12">
+        {% if user.effective_avatar_url %}
+          <img src="{{ user.effective_avatar_url }}" alt="{{ user.username }}" class="avatar-lg" referrerpolicy="no-referrer">
+        {% else %}
+          <div class="chat-avatar-badge avatar-lg">{{ user.username|slice:":2"|upper }}</div>
+        {% endif %}
+        <div>
+          <div class="fw-600">{{ user.display_name|default:user.username }}</div>
+          <div class="mono small muted">@{{ user.username }}</div>
+        </div>
+      </div>
+
+      <form method="post" action="{% url 'accounts:settings' %}?tab=profile" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="profile">
+        <div class="bento-grid">
+          {% for field in profile_form %}
+            {% if field.name == "clear_avatar" %}
+              <div class="span-12 checkbox-row">
+                {{ field }}
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              </div>
+            {% elif field.name == "bio" %}
+              <div class="span-12">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {{ field.errors }}
+              </div>
+            {% else %}
+              <div class="span-6">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {{ field.errors }}
+              </div>
+            {% endif %}
+          {% endfor %}
+        </div>
+        <div class="mt-12">
+          <button type="submit" class="btn btn-primary">Сохранить профиль</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Tab 2: Appearance (Theme + Layout + Snow) -->
+    <div data-settings-pane="appearance" {% if active_tab != 'appearance' %}hidden{% endif %}>
+      <h2 class="card-title mb-12">Тема и структура интерфейса</h2>
+      <form method="post" action="{% url 'accounts:settings' %}?tab=appearance">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="appearance">
+        <div class="bento-grid">
+          <div class="span-6 form-field">
+            <label for="{{ appearance_form.theme_choice.id_for_label }}">{{ appearance_form.theme_choice.label }}</label>
+            {{ appearance_form.theme_choice }}
+            <div class="muted small mt-6">Доступны тёмная зимняя, светлая снежная и мягкая сланцевая темы.</div>
+          </div>
+          <div class="span-6 form-field">
+            <label for="{{ appearance_form.layout_style.id_for_label }}">{{ appearance_form.layout_style.label }}</label>
+            {{ appearance_form.layout_style }}
+            <div class="muted small mt-6">Моноблочная (Bento-карточки в сетке) или обычная (одноколоночная лента).</div>
+          </div>
+          <div class="span-12 checkbox-row form-field">
+            {{ appearance_form.snow_enabled }}
+            <label for="{{ appearance_form.snow_enabled.id_for_label }}">{{ appearance_form.snow_enabled.label }}</label>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary">Применить оформление</button>
+      </form>
+    </div>
+
+    <!-- Tab 3: Privacy -->
+    <div data-settings-pane="privacy" {% if active_tab != 'privacy' %}hidden{% endif %}>
+      <h2 class="card-title mb-12">Конфиденциальность и видимость</h2>
+      <form method="post" action="{% url 'accounts:settings' %}?tab=privacy">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="privacy">
+        {% for field in privacy_form %}
           <div class="form-field checkbox-row">
             {{ field }}
             <label for="{{ field.id_for_label }}">{{ field.label }}</label>
           </div>
-        {% else %}
-          <div class="form-field">
-            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
-            {{ field.errors }}
-          </div>
-        {% endif %}
-      {% endfor %}
-      <button type="submit" class="btn btn-primary">Сохранить изменения</button>
-    </form>
-  </section>
+        {% endfor %}
+        <button type="submit" class="btn btn-primary">Сохранить конфиденциальность</button>
+      </form>
+    </div>
 
-  <div class="span-6 bento-grid">
-    <section class="bento-card bento-card-alt span-12">
-      <div class="card-kicker">
-        <span>PREMIUM CUSTOMIZATION</span>
-        {% if user.is_admin_access %}
-          <span class="premium-badge">ADMIN FREE</span>
-        {% elif user.is_premium_active %}
-          <span class="premium-badge">ACTIVE</span>
-        {% else %}
-          <span class="mod-badge">LOCKED</span>
-        {% endif %}
-      </div>
-      <h2 class="card-title">Оформление профиля, статус и закреп</h2>
-
-      {% if user.is_premium_active %}
-        <p class="muted small">
-          {% if user.is_admin_access %}
-            Для администраторов Premium-оформление открыто бессрочно.
-          {% else %}
-            Подписка активна до {{ user.premium_until|date:"d.m.Y H:i" }}.
-          {% endif %}
-        </p>
-        <form method="post" action="{% url 'accounts:settings' %}">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="premium">
-          {% for field in premium_form %}
-            <div class="form-field">
-              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-              {{ field }}
-              {{ field.errors }}
-            </div>
-          {% endfor %}
-          <button type="submit" class="btn btn-primary">Применить стиль</button>
-        </form>
-      {% else %}
-        <p class="muted">
-          Зимние/индустриальные бейджи, рамки карточек, цветной статус, закрепление статьи в профиле и выделение в общем чате доступны владельцам Premium.
-        </p>
-        <a href="{% url 'gamification:shop' %}" class="btn btn-primary">Открыть магазин (за монеты ◈)</a>
-      {% endif %}
-    </section>
-
-    <section class="bento-card span-12" id="recommendations">
-      <div class="card-kicker">FEED // RECOMMENDATIONS</div>
-      <h2 class="card-title">Настройка рекомендаций и тем</h2>
-      <p class="muted small">Выберите интересующие теги и режим ленты — главная страница и вкладка «Рекомендации» подстроятся под вас.</p>
-      <form method="post" action="{% url 'accounts:settings' %}">
+    <!-- Tab 4: Recommendations -->
+    <div data-settings-pane="recommendations" id="recommendations" {% if active_tab != 'recommendations' %}hidden{% endif %}>
+      <h2 class="card-title mb-12">Настройка рекомендаций и тем</h2>
+      <form method="post" action="{% url 'accounts:settings' %}?tab=recommendations">
         {% csrf_token %}
         <input type="hidden" name="action" value="recommendations">
         <div class="form-field">
@@ -104,24 +130,113 @@
         </div>
         <button type="submit" class="btn btn-primary">Сохранить рекомендации</button>
       </form>
-    </section>
+    </div>
 
-    <section class="bento-card span-12">
-      <div class="card-kicker">SECURITY // PASSWORD</div>
-      <h2 class="card-title">{% if user.has_usable_password %}Смена пароля{% else %}Установка пароля{% endif %}</h2>
-      <form method="post" action="{% url 'accounts:settings' %}">
-        {% csrf_token %}
-        <input type="hidden" name="action" value="password">
-        {% for field in password_form %}
-          <div class="form-field">
-            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
-            {{ field }}
-            {{ field.errors }}
+    <!-- Tab 5: Security & Password -->
+    <div data-settings-pane="security" {% if active_tab != 'security' %}hidden{% endif %}>
+      <div class="bento-grid">
+        <div class="bento-card bento-card-alt span-6">
+          <div class="card-kicker">AUTH // СПОСОБЫ ВХОДА</div>
+          <h2 class="card-title">Привязка Google и сессии</h2>
+
+          <div class="stat-cube mono small">
+            <div>Логин/пароль: {% if user.has_usable_password %}Активен (Argon2){% else %}Пароль не задан{% endif %}</div>
+            <div>Google OAuth 2.0: {% if user.google_sub %}Привязан ✓{% else %}Не привязан{% endif %}</div>
+            <div>Серия визитов: {{ user.streak_days }} дн.</div>
           </div>
-        {% endfor %}
-        <button type="submit" class="btn">Обновить пароль</button>
-      </form>
-    </section>
-  </div>
+
+          <div class="row-gap">
+            {% if user.google_sub %}
+              {% if user.has_usable_password %}
+                <form method="post" action="{% url 'accounts:google_unlink' %}" data-confirm="Отвязать Google-аккаунт?">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-danger">Отвязать Google</button>
+                </form>
+              {% else %}
+                <span class="muted small">Чтобы отвязать Google, сначала задайте пароль справа.</span>
+              {% endif %}
+            {% elif google_enabled %}
+              <a href="{% url 'accounts:google_link' %}" class="btn btn-sm btn-primary">Привязать Google-аккаунт</a>
+            {% else %}
+              <span class="muted small">Google OAuth не настроен в окружении.</span>
+            {% endif %}
+          </div>
+
+          <div class="row-gap mt-6">
+            <form method="post" action="{% url 'accounts:logout_others' %}" data-confirm="Завершить вход на всех остальных устройствах?">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm">Выйти со всех других устройств</button>
+            </form>
+            <a href="{% url 'accounts:export_data' %}" class="btn btn-sm">Скачать мои данные (JSON)</a>
+          </div>
+        </div>
+
+        <div class="bento-card bento-card-alt span-6">
+          <div class="card-kicker">PASSWORD // ARGON2</div>
+          <h2 class="card-title">{% if user.has_usable_password %}Смена пароля{% else %}Добавить пароль к аккаунту{% endif %}</h2>
+          <p class="muted small">
+            {% if user.has_usable_password %}
+              После смены пароля текущая сессия сохранится.
+            {% else %}
+              Вы входите через Google. Задайте пароль, чтобы также входить по логину и паролю.
+            {% endif %}
+          </p>
+          <form method="post" action="{% url 'accounts:settings' %}?tab=security">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="password">
+            {% for field in password_form %}
+              <div class="form-field">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {{ field.errors }}
+              </div>
+            {% endfor %}
+            <button type="submit" class="btn btn-primary">{% if user.has_usable_password %}Обновить пароль{% else %}Установить пароль{% endif %}</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 6: Premium Customization -->
+    <div data-settings-pane="premium" {% if active_tab != 'premium' %}hidden{% endif %}>
+      <div class="row-between mb-12">
+        <h2 class="card-title">Premium-кастомизация профиля и чата</h2>
+        {% if user.is_admin_access %}
+          <span class="premium-badge">ADMIN FREE</span>
+        {% elif user.is_premium_active %}
+          <span class="premium-badge">ACTIVE</span>
+        {% else %}
+          <span class="mod-badge">LOCKED</span>
+        {% endif %}
+      </div>
+
+      {% if user.is_premium_active %}
+        <p class="muted small">
+          {% if user.is_admin_access %}
+            Для администраторов Premium-оформление открыто бессрочно.
+          {% else %}
+            Подписка активна до {{ user.premium_until|date:"d.m.Y H:i" }}.
+          {% endif %}
+        </p>
+        <form method="post" action="{% url 'accounts:settings' %}?tab=premium">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="premium">
+          {% for field in premium_form %}
+            <div class="form-field">
+              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {{ field.errors }}
+            </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary">Применить стиль</button>
+        </form>
+      {% else %}
+        <p class="muted">
+          Уникальные бейджи, рамки, цветные статусы, закрепление статьи и выделение в чате доступны владельцам Premium.
+        </p>
+        <a href="{% url 'gamification:shop' %}" class="btn btn-primary">Открыть магазин (за монеты ◈)</a>
+      {% endif %}
+    </div>
+  </section>
 </div>
 {% endblock %}

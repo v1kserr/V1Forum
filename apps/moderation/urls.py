@@ -6,7 +6,10 @@ app_name = "moderation"
 
 urlpatterns = [
     path("", views.panel_dashboard_view, name="panel"),
+    path("report/", views.submit_report_view, name="submit_report"),
+    path("reports/<int:report_id>/resolve/", views.resolve_report_view, name="resolve_report"),
     path("users/<int:user_id>/ban/", views.toggle_ban_view, name="toggle_ban"),
+    path("users/<int:user_id>/mute/", views.mute_user_view, name="mute_user"),
     path("users/<int:user_id>/role/", views.change_role_view, name="change_role"),
     path("users/<int:user_id>/coins/", views.grant_coins_view, name="grant_coins"),
     path("users/<int:user_id>/premium/", views.grant_premium_view, name="grant_premium"),
@@ -15,4 +18,6 @@ urlpatterns = [
     path("chat/<int:msg_id>/delete/", views.delete_chat_message_view, name="delete_chat"),
     path("quests/create/", views.create_quest_view, name="create_quest"),
     path("quests/<int:quest_id>/toggle/", views.toggle_quest_view, name="toggle_quest"),
+    path("spam-rules/create/", views.create_spam_rule_view, name="create_spam_rule"),
+    path("spam-rules/<int:rule_id>/toggle/", views.toggle_spam_rule_view, name="toggle_spam_rule"),
 ]

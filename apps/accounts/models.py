@@ -50,6 +50,15 @@ class User(AbstractUser):
         POPULAR = "popular", "Сначала популярные"
         FRESH = "fresh", "Сначала свежие"
 
+    class ThemeChoice(models.TextChoices):
+        DARK = "dark", "Тёмная зимняя"
+        LIGHT = "light", "Светлая снежная"
+        SLATE = "slate", "Сланцевая мягкая"
+
+    class LayoutStyle(models.TextChoices):
+        BENTO = "bento", "Моноблочная (Bento)"
+        CLASSIC = "classic", "Обычная (Классическая)"
+
     username = models.CharField(
         max_length=24,
         unique=True,
@@ -69,6 +78,23 @@ class User(AbstractUser):
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True)
     avatar_url = models.URLField(max_length=500, blank=True, default="")
     snow_enabled = models.BooleanField(default=True)
+    theme_choice = models.CharField(
+        max_length=16,
+        choices=ThemeChoice.choices,
+        default=ThemeChoice.DARK,
+    )
+    layout_style = models.CharField(
+        max_length=16,
+        choices=LayoutStyle.choices,
+        default=LayoutStyle.BENTO,
+    )
+    # Privacy settings
+    is_profile_private = models.BooleanField(default=False)
+    hide_online_status = models.BooleanField(default=False)
+    show_email_public = models.BooleanField(default=False)
+    allow_mentions = models.BooleanField(default=True)
+    allow_follows = models.BooleanField(default=True)
+
     preferred_tags = models.ManyToManyField(
         "blog.Tag",
         blank=True,
@@ -106,6 +132,9 @@ class User(AbstractUser):
     # Moderation & streaks
     is_banned = models.BooleanField(default=False)
     ban_reason = models.CharField(max_length=200, blank=True, default="")
+    banned_until = models.DateTimeField(null=True, blank=True)
+    muted_until = models.DateTimeField(null=True, blank=True)
+    has_legend_badge = models.BooleanField(default=False)
     streak_days = models.PositiveIntegerField(default=0)
     last_visit_date = models.DateField(null=True, blank=True)
 
@@ -134,10 +163,24 @@ class User(AbstractUser):
         )
 
     @property
+    def is_currently_banned(self) -> bool:
+        if not self.is_banned:
+            return False
+        if self.banned_until and self.banned_until <= timezone.now():
+            return False
+        return True
+
+    @property
+    def is_currently_muted(self) -> bool:
+        return bool(self.muted_until and self.muted_until > timezone.now())
+
+    @property
     def active_badge_label(self) -> str:
-        if not self.is_premium_active or self.premium_badge == self.PremiumBadge.NONE:
-            return ""
-        return self.get_premium_badge_display()
+        if self.is_premium_active and self.premium_badge != self.PremiumBadge.NONE:
+            return self.get_premium_badge_display()
+        if self.has_legend_badge:
+            return "❄ LEGEND"
+        return ""
 
     @property
     def active_frame_class(self) -> str:
@@ -171,3 +214,26 @@ class User(AbstractUser):
 
     def __str__(self) -> str:
         return self.username
+
+
+class UserFollow(models.Model):
+    follower = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="following_relations",
+    )
+    following = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="follower_relations",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["follower", "following"], name="unique_user_follow"),
+            models.CheckConstraint(
+                condition=~models.Q(follower=models.F("following")),
+                name="prevent_self_follow",
+            ),
+        ]

@@ -6,21 +6,26 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.conf import settings
 from django.contrib import messages
-from django.db import transaction
+from django.contrib.auth.decorators import login_required
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from apps.accounts.models import User
 from apps.accounts.oauth import is_google_oauth_configured
 from apps.blog.models import Comment, Post, Tag
 from apps.chat.models import ChatMessage
+from apps.core.ratelimit import check_rate_limit
 from apps.gamification.models import CoinTransaction, Quest, UserQuestProgress
 from apps.moderation.decorators import moderator_required
-from apps.moderation.forms import QuestManageForm
-from apps.moderation.models import ModerationLog
+from apps.moderation.forms import QuestManageForm, SpamRuleForm
+from apps.moderation.models import ModerationLog, Report, SpamRule
+from apps.notifications.models import Notification
+from apps.notifications.services import NotificationService
 
 
 def _log_action(moderator: User, action: str, target_type: str, target_id: int, details: str) -> None:
@@ -64,6 +69,7 @@ def _build_monitoring_context() -> dict:
         total=Count("id"),
         active_today=Count("id", filter=Q(last_visit_date=today)),
         banned=Count("id", filter=Q(is_banned=True)),
+        muted=Count("id", filter=Q(muted_until__gt=now)),
         oauth_google=Count("id", filter=Q(google_sub__isnull=False)),
         premium_active=Count("id", filter=Q(premium_until__gt=now)),
         coins_circulation=Sum("coins"),
@@ -75,7 +81,6 @@ def _build_monitoring_context() -> dict:
     quests_completed_today = UserQuestProgress.objects.filter(completed=True, period_date=today).count()
     quests_completed_total = UserQuestProgress.objects.filter(completed=True).count()
 
-    # 7-day daily activity breakdown
     daily_activity = []
     max_activity = 1
     raw_days = []
@@ -102,7 +107,6 @@ def _build_monitoring_context() -> dict:
         row["max_total"] = max_activity
         daily_activity.append(row)
 
-    # SVG chart geometry (700x210 viewBox)
     chart_w = 700
     pad_l, pad_r, pad_t, pad_b = 36, 18, 18, 28
     plot_w = chart_w - pad_l - pad_r
@@ -222,6 +226,8 @@ def panel_dashboard_view(request: HttpRequest) -> HttpResponse:
     comments = Comment.objects.select_related("author", "post").order_by("-created_at")[:20]
     chat_messages = ChatMessage.objects.select_related("author").order_by("-created_at")[:25]
     quests = Quest.objects.all().order_by("-is_active", "quest_type", "id")
+    open_reports = Report.objects.filter(status=Report.Status.OPEN).select_related("reporter").order_by("-created_at")[:30]
+    spam_rules = SpamRule.objects.all().order_by("-is_active", "phrase")
     logs = ModerationLog.objects.select_related("moderator").order_by("-created_at")[:25]
 
     context = {
@@ -232,11 +238,117 @@ def panel_dashboard_view(request: HttpRequest) -> HttpResponse:
         "chat_messages": chat_messages,
         "quests": quests,
         "quest_form": QuestManageForm(),
+        "spam_form": SpamRuleForm(),
+        "open_reports": open_reports,
+        "spam_rules": spam_rules,
         "logs": logs,
         "roles": User.Role.choices,
     }
     context.update(_build_monitoring_context())
     return render(request, "moderation/panel.html", context)
+
+
+@login_required
+@require_POST
+def submit_report_view(request: HttpRequest) -> HttpResponse:
+    allowed, _, retry_after = check_rate_limit("report", str(request.user.pk), limit=10, window_seconds=600)
+    is_json = "application/json" in request.headers.get("Accept", "")
+    if not allowed:
+        msg = f"Слишком много жалоб. Подождите {retry_after} сек."
+        if is_json:
+            return JsonResponse({"error": msg}, status=429)
+        messages.error(request, msg)
+        return redirect("core:home")
+
+    target_type = request.POST.get("target_type", "").strip()
+    reason = request.POST.get("reason", Report.Reason.SPAM).strip()
+    details = request.POST.get("details", "").strip()[:240]
+    next_url = request.POST.get("next", "").strip()
+
+    try:
+        target_id = int(request.POST.get("target_id", "0"))
+    except ValueError:
+        target_id = 0
+
+    valid_types = {c[0] for c in Report.TargetType.choices}
+    valid_reasons = {c[0] for c in Report.Reason.choices}
+    if target_type not in valid_types or target_id <= 0 or reason not in valid_reasons:
+        if is_json:
+            return JsonResponse({"error": "Некорректные данные жалобы."}, status=400)
+        messages.error(request, "Некорректные данные жалобы.")
+        return redirect("core:home")
+
+    exists_map = {
+        Report.TargetType.POST: Post.objects.filter(pk=target_id, is_hidden=False).exists(),
+        Report.TargetType.COMMENT: Comment.objects.filter(pk=target_id, is_hidden=False).exists(),
+        Report.TargetType.CHAT: ChatMessage.objects.filter(pk=target_id, is_deleted=False).exists(),
+    }
+    if not exists_map.get(target_type):
+        if is_json:
+            return JsonResponse({"error": "Объект жалобы не найден."}, status=404)
+        messages.error(request, "Объект жалобы не найден.")
+        return redirect("core:home")
+
+    try:
+        Report.objects.create(
+            reporter=request.user,
+            target_type=target_type,
+            target_id=target_id,
+            reason=reason,
+            details=details,
+        )
+        msg = "Жалоба отправлена администратору."
+    except IntegrityError:
+        msg = "Ваша жалоба на этот материал уже находится на рассмотрении."
+
+    if is_json:
+        return JsonResponse({"ok": True, "message": msg})
+    messages.info(request, msg)
+    if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(next_url)
+    return redirect("core:home")
+
+
+@moderator_required
+@require_POST
+def resolve_report_view(request: HttpRequest, report_id: int) -> HttpResponse:
+    report = get_object_or_404(Report, pk=report_id)
+    decision = request.POST.get("decision", "dismiss").strip()
+
+    if report.status != Report.Status.OPEN:
+        return redirect("moderation:panel")
+
+    if decision == "hide":
+        if report.target_type == Report.TargetType.POST:
+            Post.objects.filter(pk=report.target_id).update(is_hidden=True)
+        elif report.target_type == Report.TargetType.COMMENT:
+            Comment.objects.filter(pk=report.target_id).update(is_hidden=True)
+        elif report.target_type == Report.TargetType.CHAT:
+            updated = ChatMessage.objects.filter(pk=report.target_id, is_deleted=False).update(is_deleted=True)
+            if updated:
+                channel_layer = get_channel_layer()
+                if channel_layer:
+                    async_to_sync(channel_layer.group_send)(
+                        "global_chat",
+                        {"type": "chat.delete", "message_id": report.target_id},
+                    )
+        report.status = Report.Status.RESOLVED
+        NotificationService.notify(
+            recipient=report.reporter,
+            actor=request.user,
+            notif_type=Notification.NotifType.MOD,
+            title="Ваша жалоба рассмотрена: контент скрыт модерацией.",
+            url="/",
+        )
+    else:
+        report.status = Report.Status.DISMISSED
+
+    report.resolved_by = request.user
+    report.resolved_at = timezone.now()
+    report.save(update_fields=["status", "resolved_by", "resolved_at"])
+    _log_action(request.user, f"report_{report.status}", report.target_type, report.target_id, f"report#{report.pk}")
+    messages.success(request, f"Жалоба #{report.pk} обработана ({report.get_status_display()}).")
+    return redirect("moderation:panel")
 
 
 @moderator_required
@@ -251,12 +363,69 @@ def toggle_ban_view(request: HttpRequest, user_id: int) -> HttpResponse:
         return redirect("moderation:panel")
 
     reason = request.POST.get("ban_reason", "").strip()[:200]
-    target.is_banned = not target.is_banned
-    target.ban_reason = reason if target.is_banned else ""
-    target.save(update_fields=["is_banned", "ban_reason"])
-    action_label = "ban" if target.is_banned else "unban"
-    _log_action(request.user, action_label, "user", target.pk, f"{target.username}: {target.ban_reason or 'ok'}")
+    duration = request.POST.get("duration", "forever").strip()
+
+    if target.is_currently_banned:
+        target.is_banned = False
+        target.banned_until = None
+        target.ban_reason = ""
+        action_label = "unban"
+        details = f"{target.username}: unbanned"
+    else:
+        duration_map = {
+            "1h": timedelta(hours=1),
+            "24h": timedelta(hours=24),
+            "7d": timedelta(days=7),
+            "forever": None,
+        }
+        delta = duration_map.get(duration, None)
+        target.is_banned = True
+        target.banned_until = (timezone.now() + delta) if delta else None
+        target.ban_reason = reason or "Нарушение правил сообщества."
+        action_label = "ban"
+        details = f"{target.username} ({duration}): {target.ban_reason}"
+
+    target.save(update_fields=["is_banned", "banned_until", "ban_reason"])
+    _log_action(request.user, action_label, "user", target.pk, details)
     messages.success(request, f"Пользователь {target.username} {'заблокирован' if target.is_banned else 'разблокирован'}.")
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def mute_user_view(request: HttpRequest, user_id: int) -> HttpResponse:
+    target = get_object_or_404(User, pk=user_id)
+    if target.pk == request.user.pk or target.is_superuser:
+        messages.error(request, "Нельзя выдать мут этому аккаунту.")
+        return redirect("moderation:panel")
+
+    duration = request.POST.get("mute_duration", "15m").strip()
+    if duration == "unmute":
+        target.muted_until = None
+        msg = f"Мут с @{target.username} снят."
+        details = f"{target.username}: unmuted"
+    else:
+        mute_map = {
+            "15m": timedelta(minutes=15),
+            "1h": timedelta(hours=1),
+            "24h": timedelta(hours=24),
+            "7d": timedelta(days=7),
+        }
+        delta = mute_map.get(duration, timedelta(minutes=15))
+        target.muted_until = timezone.now() + delta
+        msg = f"Пользователю @{target.username} выдан мут ({duration})."
+        details = f"{target.username}: muted {duration}"
+        NotificationService.notify(
+            recipient=target,
+            actor=request.user,
+            notif_type=Notification.NotifType.MOD,
+            title=f"Вам выдан временный мут на {duration}.",
+            url="/",
+        )
+
+    target.save(update_fields=["muted_until"])
+    _log_action(request.user, "mute_user", "user", target.pk, details)
+    messages.success(request, msg)
     return redirect("moderation:panel")
 
 
@@ -403,4 +572,29 @@ def toggle_quest_view(request: HttpRequest, quest_id: int) -> HttpResponse:
     quest.save(update_fields=["is_active"])
     _log_action(request.user, "toggle_quest", "quest", quest.pk, f"{quest.title} active={quest.is_active}")
     messages.success(request, f"Квест «{quest.title}» {'активирован' if quest.is_active else 'приостановлен'}.")
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def create_spam_rule_view(request: HttpRequest) -> HttpResponse:
+    form = SpamRuleForm(request.POST)
+    if form.is_valid():
+        rule = form.save()
+        _log_action(request.user, "create_spam_rule", "spam_rule", rule.pk, rule.phrase)
+        messages.success(request, f"Стоп-фраза «{rule.phrase}» добавлена.")
+    else:
+        for err in form.errors.values():
+            messages.error(request, err[0])
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def toggle_spam_rule_view(request: HttpRequest, rule_id: int) -> HttpResponse:
+    rule = get_object_or_404(SpamRule, pk=rule_id)
+    rule.is_active = not rule.is_active
+    rule.save(update_fields=["is_active"])
+    _log_action(request.user, "toggle_spam_rule", "spam_rule", rule.pk, f"{rule.phrase} active={rule.is_active}")
+    messages.success(request, f"Правило «{rule.phrase}» {'включено' if rule.is_active else 'отключено'}.")
     return redirect("moderation:panel")

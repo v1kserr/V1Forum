@@ -26,6 +26,9 @@
         {% if post.author.active_custom_status %}
           <span class="custom-status-pill {{ post.author.active_status_color_class }}">{{ post.author.active_custom_status }}</span>
         {% endif %}
+        {% if post.is_promoted %}
+          <span class="mod-badge">PROMO</span>
+        {% endif %}
       </div>
       <span>{{ post.created_at|date:"d.m.Y H:i" }} · 👁 {{ post.views_count }}</span>
     </div>
@@ -70,6 +73,9 @@
               </button>
             </form>
           {% endif %}
+          {% if user.pk != post.author_id %}
+            <button type="button" class="btn btn-sm" data-report-toggle="report-post-box">Пожаловаться</button>
+          {% endif %}
         {% else %}
           <a href="{% url 'accounts:login' %}" class="btn btn-sm">♥ Нравится ({{ post.likes_count }})</a>
         {% endif %}
@@ -85,7 +91,37 @@
         </div>
       {% endif %}
     </div>
+
+    {% if user.is_authenticated and user.pk != post.author_id %}
+      <div id="report-post-box" class="report-box" hidden>
+        <form method="post" action="{% url 'moderation:submit_report' %}" class="inline-form">
+          {% csrf_token %}
+          <input type="hidden" name="target_type" value="post">
+          <input type="hidden" name="target_id" value="{{ post.pk }}">
+          <input type="hidden" name="next" value="{{ post.get_absolute_url }}">
+          <select name="reason">
+            <option value="spam">Спам / реклама</option>
+            <option value="abuse">Оскорбления</option>
+            <option value="offtopic">Оффтоп</option>
+            <option value="security">Фишинг / вредоносный код</option>
+          </select>
+          <input type="text" name="details" maxlength="200" placeholder="Пояснение (необязательно)">
+          <button type="submit" class="btn btn-sm btn-danger">Отправить жалобу</button>
+        </form>
+      </div>
+    {% endif %}
   </article>
+
+  {% if solution_comment %}
+    <section class="bento-card span-12 comment-solution">
+      <div class="card-kicker">
+        <span>ОТМЕЧЕННОЕ РЕШЕНИЕ</span>
+        <span class="solution-badge">РЕШЕНИЕ ✓</span>
+      </div>
+      <div class="mono small muted">@{{ solution_comment.author.username }} · {{ solution_comment.created_at|date:"d.m.Y H:i" }}</div>
+      <div class="markdown-body">{{ solution_comment.body_html|safe }}</div>
+    </section>
+  {% endif %}
 
   <section class="bento-card span-12">
     <div class="card-kicker">ДРЕВОВИДНЫЕ КОММЕНТАРИИ ({{ comments_count }})</div>
@@ -93,6 +129,10 @@
     {% if user.is_authenticated %}
       <form method="post" action="{% url 'blog:comment' post.slug %}" id="comment-create-form">
         {% csrf_token %}
+        <div class="hp-trap" aria-hidden="true">
+          <label for="id_comment_website_hp">Website</label>
+          <input type="text" name="website_hp" id="id_comment_website_hp" tabindex="-1" autocomplete="off">
+        </div>
         <input type="hidden" name="parent_id" id="comment-parent-id" value="">
         <div id="reply-target-banner" class="reply-banner row-between" hidden>
           <span>Ответ для <strong id="reply-target-name"></strong></span>
@@ -109,7 +149,7 @@
     {% endif %}
 
     {% for node in comment_tree %}
-      <div class="comment-card {{ node.depth_class }} {{ node.comment.author.active_highlight_class }}">
+      <div class="comment-card {{ node.depth_class }} {% if node.comment.is_solution %}comment-solution{% endif %} {{ node.comment.author.active_highlight_class }}">
         <div class="chat-item-head">
           <div class="row-gap">
             <a href="{% url 'accounts:profile' node.comment.author.username %}" class="mono fw-600">@{{ node.comment.author.username }}</a>
@@ -119,12 +159,18 @@
             {% if node.comment.author.active_badge_label %}
               <span class="premium-badge">{{ node.comment.author.active_badge_label }}</span>
             {% endif %}
+            {% if node.comment.is_solution %}
+              <span class="solution-badge">РЕШЕНИЕ ✓</span>
+            {% endif %}
             {% if node.comment.author.active_custom_status %}
               <span class="custom-status-pill {{ node.comment.author.active_status_color_class }}">{{ node.comment.author.active_custom_status }}</span>
             {% endif %}
           </div>
           <div class="row-gap">
-            <span class="mono small muted">{{ node.comment.created_at|date:"d.m.Y H:i" }}</span>
+            <span class="mono small muted">
+              {{ node.comment.created_at|date:"d.m.Y H:i" }}
+              {% if node.comment.is_edited %} · изменено{% endif %}
+            </span>
             {% if user.is_authenticated %}
               <button
                 type="button"
@@ -134,10 +180,43 @@
               >
                 Ответить
               </button>
+              {% if user.pk == post.author_id or user.is_moderator_or_admin %}
+                <form method="post" action="{% url 'blog:comment_solution' post.slug node.comment.pk %}" class="inline-form">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm {% if node.comment.is_solution %}btn-primary{% endif %}">
+                    {% if node.comment.is_solution %}Снять решение{% else %}✓ Решение{% endif %}
+                  </button>
+                </form>
+              {% endif %}
+              {% if user.pk == node.comment.author_id or user.is_moderator_or_admin %}
+                <a href="{% url 'blog:comment_edit' node.comment.pk %}" class="btn btn-sm">Изм.</a>
+                <form method="post" action="{% url 'blog:comment_delete' node.comment.pk %}" data-confirm="Удалить комментарий?" class="inline-form">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm btn-danger">×</button>
+                </form>
+              {% else %}
+                <button type="button" class="btn btn-sm" data-report-toggle="report-c-{{ node.comment.pk }}" title="Пожаловаться">⚑</button>
+              {% endif %}
             {% endif %}
           </div>
         </div>
         <div class="markdown-body">{{ node.comment.body_html|safe }}</div>
+        {% if user.is_authenticated and user.pk != node.comment.author_id %}
+          <div id="report-c-{{ node.comment.pk }}" class="report-box" hidden>
+            <form method="post" action="{% url 'moderation:submit_report' %}" class="inline-form">
+              {% csrf_token %}
+              <input type="hidden" name="target_type" value="comment">
+              <input type="hidden" name="target_id" value="{{ node.comment.pk }}">
+              <input type="hidden" name="next" value="{{ post.get_absolute_url }}">
+              <select name="reason">
+                <option value="spam">Спам</option>
+                <option value="abuse">Оскорбления</option>
+                <option value="offtopic">Оффтоп</option>
+              </select>
+              <button type="submit" class="btn btn-sm btn-danger">Пожаловаться</button>
+            </form>
+          </div>
+        {% endif %}
       </div>
     {% empty %}
       <p class="muted small">Комментариев пока нет.</p>

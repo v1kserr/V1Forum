@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}Админ-панель и мониторинг — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
 
 {% block content %}
 <div class="bento-grid">
@@ -23,7 +24,7 @@
     <div class="stat-val">{{ metrics.users.total }}</div>
     <div class="mono small muted">
       Сегодня: {{ metrics.users.active_today }} · Premium: {{ metrics.users.premium_active }}<br>
-      Google OAuth: {{ metrics.users.oauth_google }} · Бан: {{ metrics.users.banned }}
+      Google OAuth: {{ metrics.users.oauth_google }} · Бан: {{ metrics.users.banned }} · Мут: {{ metrics.users.muted }}
     </div>
   </section>
 
@@ -56,24 +57,21 @@
     </div>
   </section>
 
-  <!-- System Health + 7-Day Activity Chart -->
+  <!-- 7-Day Activity Chart -->
   <section class="bento-card span-8">
     <div class="card-kicker">АКТИВНОСТЬ ЗА 7 ДНЕЙ</div>
     <h2 class="card-title">График активности и публикаций</h2>
 
     <div class="chart-box">
       <svg viewBox="0 0 700 210" class="monitoring-svg" role="img" aria-label="График активности за 7 дней">
-        <!-- Grid lines -->
         <line x1="{{ chart.x_start }}" y1="{{ chart.y_top }}" x2="{{ chart.x_end }}" y2="{{ chart.y_top }}" stroke="#2A2E34" stroke-width="1" stroke-dasharray="3 3" />
         <line x1="{{ chart.x_start }}" y1="{{ chart.y_mid }}" x2="{{ chart.x_end }}" y2="{{ chart.y_mid }}" stroke="#2A2E34" stroke-width="1" stroke-dasharray="3 3" />
         <line x1="{{ chart.x_start }}" y1="{{ chart.y_base }}" x2="{{ chart.x_end }}" y2="{{ chart.y_base }}" stroke="#3C424A" stroke-width="1" />
 
-        <!-- Y-axis labels -->
         <text x="6" y="{{ chart.y_top|add:4 }}" fill="#6E7580" font-size="10" font-family="monospace">{{ chart.max_val }}</text>
         <text x="6" y="{{ chart.y_mid|add:4 }}" fill="#6E7580" font-size="10" font-family="monospace">{{ chart.mid_val }}</text>
         <text x="6" y="{{ chart.y_base }}" fill="#6E7580" font-size="10" font-family="monospace">0</text>
 
-        <!-- Total activity subtle bars + area -->
         <polygon points="{{ chart.area_polygon }}" fill="#A3B8CC" fill-opacity="0.10" />
         {% for node in chart.nodes %}
           <rect x="{{ node.bar_x }}" y="{{ node.bar_y }}" width="12" height="{{ node.bar_h }}" fill="#2A323D" rx="2">
@@ -81,12 +79,10 @@
           </rect>
         {% endfor %}
 
-        <!-- Series polylines -->
         <polyline fill="none" stroke="#6E7580" stroke-width="1.5" stroke-dasharray="4 3" points="{{ chart.chat_polyline }}" />
         <polyline fill="none" stroke="#E4E6EB" stroke-width="1.8" points="{{ chart.posts_polyline }}" />
         <polyline fill="none" stroke="#A3B8CC" stroke-width="2.2" points="{{ chart.total_polyline }}" />
 
-        <!-- Data points + X labels -->
         {% for node in chart.nodes %}
           <circle cx="{{ node.x }}" cy="{{ node.y_total }}" r="4" fill="#121315" stroke="#A3B8CC" stroke-width="2">
             <title>{{ node.tooltip }}</title>
@@ -108,14 +104,7 @@
     <div class="table-scroll">
       <table class="data-table">
         <thead>
-          <tr>
-            <th>Дата</th>
-            <th>Посты</th>
-            <th>Комм.</th>
-            <th>Чат</th>
-            <th>Новые юзеры</th>
-            <th>Всего</th>
-          </tr>
+          <tr><th>Дата</th><th>Посты</th><th>Комм.</th><th>Чат</th><th>Новые юзеры</th><th>Всего</th></tr>
         </thead>
         <tbody>
           {% for day in daily_activity %}
@@ -146,18 +135,83 @@
     </div>
   </section>
 
+  <!-- Incoming Reports & Anti-Spam Rules -->
+  <section class="bento-card span-6">
+    <div class="card-kicker">ЖАЛОБЫ ({{ open_reports|length }})</div>
+    <h2 class="card-title">Очередь модерации</h2>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr><th>От кого</th><th>Объект</th><th>Причина</th><th>Решение</th></tr>
+        </thead>
+        <tbody>
+          {% for rep in open_reports %}
+            <tr>
+              <td class="mono small">@{{ rep.reporter.username }}</td>
+              <td class="mono small">{{ rep.get_target_type_display }} #{{ rep.target_id }}</td>
+              <td class="small">{{ rep.get_reason_display }} {% if rep.details %}— {{ rep.details }}{% endif %}</td>
+              <td>
+                <div class="row-gap">
+                  <form method="post" action="{% url 'moderation:resolve_report' rep.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="decision" value="hide">
+                    <button type="submit" class="btn btn-sm btn-danger">Скрыть</button>
+                  </form>
+                  <form method="post" action="{% url 'moderation:resolve_report' rep.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="decision" value="dismiss">
+                    <button type="submit" class="btn btn-sm">Отклонить</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="4" class="muted small">Открытых жалоб нет.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bento-card span-6">
+    <div class="card-kicker">АНТИСПАМ // СТОП-ФРАЗЫ</div>
+    <h2 class="card-title">Фильтр спама</h2>
+    <p class="muted small">Встроенный фильтр также ограничивает ссылки новичкам (&lt;24ч), ловит дубликаты (180с), ботов (honeypot) и автоматически выдаёт мут на 15м за 3 нарушения.</p>
+    <form method="post" action="{% url 'moderation:create_spam_rule' %}" class="inline-form mb-12">
+      {% csrf_token %}
+      {{ spam_form.phrase }}
+      {{ spam_form.note }}
+      <button type="submit" class="btn btn-primary btn-sm">+ Добавить</button>
+    </form>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead><tr><th>Фраза</th><th>Примечание</th><th>Статус</th></tr></thead>
+        <tbody>
+          {% for rule in spam_rules %}
+            <tr>
+              <td class="mono small">{{ rule.phrase }}</td>
+              <td class="small muted">{{ rule.note }}</td>
+              <td>
+                <form method="post" action="{% url 'moderation:toggle_spam_rule' rule.pk %}">
+                  {% csrf_token %}
+                  <button type="submit" class="btn btn-sm">{% if rule.is_active %}Выкл{% else %}Вкл{% endif %}</button>
+                </form>
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Пользовательские стоп-слова пока не добавлены.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
   <!-- Top Posts & Top Authors -->
   <section class="bento-card span-6">
     <div class="card-kicker">ТОП ПУБЛИКАЦИЙ</div>
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Статья</th>
-            <th>Автор</th>
-            <th>Метрики</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Статья</th><th>Автор</th><th>Метрики</th></tr></thead>
         <tbody>
           {% for tp in top_posts %}
             <tr>
@@ -177,13 +231,7 @@
     <div class="card-kicker">ТОП АВТОРОВ</div>
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Автор</th>
-            <th>Постов</th>
-            <th>Лайков</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Автор</th><th>Постов</th><th>Лайков</th></tr></thead>
         <tbody>
           {% for ta in top_authors %}
             <tr>
@@ -212,12 +260,7 @@
     <div class="table-scroll">
       <table class="data-table">
         <thead>
-          <tr>
-            <th>Пользователь</th>
-            <th>Роль</th>
-            <th>Баланс / Premium</th>
-            <th>Управление</th>
-          </tr>
+          <tr><th>Пользователь</th><th>Роль</th><th>Баланс / Статус</th><th>Управление</th></tr>
         </thead>
         <tbody>
           {% for u in users %}
@@ -225,7 +268,8 @@
               <td class="mono">
                 <a href="{% url 'accounts:profile' u.username %}">@{{ u.username }}</a>
                 {% if u.google_sub %}<span class="mod-badge">G</span>{% endif %}
-                {% if u.is_banned %}<span class="mod-badge">BANNED</span>{% endif %}
+                {% if u.is_currently_banned %}<span class="mod-badge">BANNED</span>{% endif %}
+                {% if u.is_currently_muted %}<span class="mod-badge">MUTED</span>{% endif %}
                 <div class="small muted">{{ u.email }}</div>
               </td>
               <td>
@@ -245,7 +289,11 @@
               </td>
               <td class="mono small">
                 <div>{{ u.coins }} ◈</div>
-                <div class="muted">{% if u.is_premium_active %}Premium до {{ u.premium_until|date:"d.m" }}{% else %}Базовый{% endif %}</div>
+                <div class="muted">
+                  {% if u.is_admin_access %}Admin Premium
+                  {% elif u.is_premium_active %}Premium до {{ u.premium_until|date:"d.m" }}
+                  {% else %}Базовый{% endif %}
+                </div>
               </td>
               <td>
                 <div class="row-gap">
@@ -257,15 +305,32 @@
                   <form method="post" action="{% url 'moderation:grant_premium' u.pk %}" class="inline-form">
                     {% csrf_token %}
                     <input type="number" name="days" value="7" min="1" max="365">
-                    <button type="submit" class="btn btn-sm">+Premium дн.</button>
+                    <button type="submit" class="btn btn-sm">+Prem дн.</button>
+                  </form>
+                  <form method="post" action="{% url 'moderation:mute_user' u.pk %}" class="inline-form">
+                    {% csrf_token %}
+                    <select name="mute_duration">
+                      <option value="15m">Мут 15м</option>
+                      <option value="1h">Мут 1ч</option>
+                      <option value="24h">Мут 24ч</option>
+                      <option value="7d">Мут 7д</option>
+                      <option value="unmute">Снять мут</option>
+                    </select>
+                    <button type="submit" class="btn btn-sm">OK</button>
                   </form>
                   <form method="post" action="{% url 'moderation:toggle_ban' u.pk %}" class="inline-form">
                     {% csrf_token %}
-                    {% if not u.is_banned %}
-                      <input type="text" name="ban_reason" placeholder="Причина бана">
+                    {% if not u.is_currently_banned %}
+                      <select name="duration">
+                        <option value="24h">24ч</option>
+                        <option value="7d">7д</option>
+                        <option value="1h">1ч</option>
+                        <option value="forever">Навсегда</option>
+                      </select>
+                      <input type="text" name="ban_reason" placeholder="Причина">
                     {% endif %}
                     <button type="submit" class="btn btn-sm btn-danger">
-                      {% if u.is_banned %}Разбан{% else %}Бан{% endif %}
+                      {% if u.is_currently_banned %}Разбан{% else %}Бан{% endif %}
                     </button>
                   </form>
                 </div>
@@ -282,13 +347,7 @@
     <h2 class="card-title">Модерация статей</h2>
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Статья</th>
-            <th>Статус</th>
-            <th>Действие</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Статья</th><th>Статус</th><th>Действие</th></tr></thead>
         <tbody>
           {% for p in posts %}
             <tr>
@@ -315,13 +374,7 @@
     <h2 class="card-title">Модерация комментариев</h2>
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Комментарий</th>
-            <th>Статус</th>
-            <th>Действие</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Комментарий</th><th>Статус</th><th>Действие</th></tr></thead>
         <tbody>
           {% for c in comments %}
             <tr>
@@ -348,13 +401,7 @@
     <h2 class="card-title">Модерация общего чата</h2>
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Сообщение</th>
-            <th>Автор</th>
-            <th>Действие</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Сообщение</th><th>Автор</th><th>Действие</th></tr></thead>
         <tbody>
           {% for m in chat_messages %}
             <tr>
@@ -393,13 +440,7 @@
 
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Квест</th>
-            <th>Награда</th>
-            <th>Статус</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Квест</th><th>Награда</th><th>Статус</th></tr></thead>
         <tbody>
           {% for q in quests %}
             <tr>
@@ -423,13 +464,7 @@
     <h2 class="card-title">Журнал действий модераторов</h2>
     <div class="table-scroll">
       <table class="data-table">
-        <thead>
-          <tr>
-            <th>Время</th>
-            <th>Модератор</th>
-            <th>Действие</th>
-          </tr>
-        </thead>
+        <thead><tr><th>Время</th><th>Модератор</th><th>Действие</th></tr></thead>
         <tbody>
           {% for log in logs %}
             <tr>

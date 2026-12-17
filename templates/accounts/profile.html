@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block title %}{{ profile_user.display_name|default:profile_user.username }} (@{{ profile_user.username }}) — v1forum{% endblock %}
-{% block meta_robots %}{% if posts_count == 0 %}noindex, follow{% else %}index, follow{% endif %}{% endblock %}
+{% block meta_robots %}{% if not can_view_full or posts_count == 0 %}noindex, follow{% else %}index, follow{% endif %}{% endblock %}
 
 {% block content %}
 <div class="bento-grid">
@@ -23,7 +23,11 @@
               <span class="premium-badge">{{ profile_user.active_badge_label }}</span>
             {% endif %}
           </div>
-          <div class="mono small muted">@{{ profile_user.username }}{% if profile_user.location %} · {{ profile_user.location }}{% endif %}</div>
+          <div class="mono small muted">
+            @{{ profile_user.username }}
+            {% if can_view_full and profile_user.location %} · {{ profile_user.location }}{% endif %}
+            {% if can_view_full and profile_user.show_email_public %} · {{ profile_user.email }}{% endif %}
+          </div>
           {% if profile_user.active_custom_status %}
             <div class="custom-status-pill mt-6 {{ profile_user.active_status_color_class }}">
               {{ profile_user.active_custom_status }}
@@ -32,110 +36,124 @@
         </div>
       </div>
 
-      {% if is_own_profile %}
-        <div class="row-gap">
+      <div class="row-gap">
+        {% if is_own_profile %}
           {% if user.is_admin_access %}
             <a href="{% url 'moderation:panel' %}" class="btn btn-sm btn-primary">Админ-панель</a>
           {% endif %}
-          <a href="{% url 'accounts:settings' %}" class="btn btn-sm">Редактировать профиль</a>
-        </div>
-      {% endif %}
-    </div>
-
-    <p class="muted">{{ profile_user.bio|default:"Описание профиля не заполнено." }}</p>
-
-    {% if profile_user.github_url or profile_user.website_url %}
-      <div class="row-gap">
-        {% if profile_user.github_url %}
-          <a href="{{ profile_user.github_url }}" target="_blank" rel="noopener noreferrer nofollow" class="tag-pill">GitHub →</a>
-        {% endif %}
-        {% if profile_user.website_url %}
-          <a href="{{ profile_user.website_url }}" target="_blank" rel="noopener noreferrer nofollow" class="tag-pill">Website →</a>
+          <a href="{% url 'accounts:settings' %}" class="btn btn-sm">Настройки</a>
+        {% elif user.is_authenticated %}
+          <form method="post" action="{% url 'accounts:toggle_follow' profile_user.username %}" class="inline-form">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm {% if not is_following %}btn-primary{% endif %}">
+              {% if is_following %}Отписаться{% else %}Подписаться{% endif %}
+            </button>
+          </form>
         {% endif %}
       </div>
+    </div>
+
+    {% if can_view_full %}
+      <p class="muted">{{ profile_user.bio|default:"Описание профиля не заполнено." }}</p>
+
+      {% if profile_user.github_url or profile_user.website_url %}
+        <div class="row-gap">
+          {% if profile_user.github_url %}
+            <a href="{{ profile_user.github_url }}" target="_blank" rel="noopener noreferrer nofollow" class="tag-pill">GitHub →</a>
+          {% endif %}
+          {% if profile_user.website_url %}
+            <a href="{{ profile_user.website_url }}" target="_blank" rel="noopener noreferrer nofollow" class="tag-pill">Website →</a>
+          {% endif %}
+        </div>
+      {% endif %}
+    {% else %}
+      <p class="muted">Пользователь скрыл содержимое профиля настройками конфиденциальности.</p>
     {% endif %}
 
     <div class="mono small muted">
       На платформе с {{ profile_user.date_joined|date:"d.m.Y" }}
+      · Подписчиков: {{ followers_count }} · Подписок: {{ following_count }}
       {% if profile_user.is_admin_access %}
         · Premium: бессрочный (Admin)
       {% elif profile_user.is_premium_active %}
-        · Premium активен до {{ profile_user.premium_until|date:"d.m.Y" }}
+        · Premium до {{ profile_user.premium_until|date:"d.m.Y" }}
       {% endif %}
     </div>
   </section>
 
-  <section class="bento-card span-4">
-    <div class="card-kicker">СТАТИСТИКА</div>
-    <div class="stat-grid">
-      <div class="stat-cube">
-        <div class="stat-val">{{ posts_count }}</div>
-        <div class="stat-label">Статей</div>
-      </div>
-      <div class="stat-cube">
-        <div class="stat-val">{{ comments_count }}</div>
-        <div class="stat-label">Комментариев</div>
-      </div>
-      <div class="stat-cube">
-        <div class="stat-val">{{ profile_user.streak_days }}d</div>
-        <div class="stat-label">Серия визитов</div>
-      </div>
-      <div class="stat-cube">
-        <div class="stat-val">{{ profile_user.coins }} ◈</div>
-        <div class="stat-label">Монеты</div>
-      </div>
-    </div>
-  </section>
-
-  {% if pinned_post %}
-    <section class="bento-card span-12 frame-ice_edge">
-      <div class="card-kicker">
-        <span>ЗАКРЕПЛЁННАЯ СТАТЬЯ</span>
-        <span class="premium-badge">PIN</span>
-      </div>
-      <h2 class="card-title"><a href="{{ pinned_post.get_absolute_url }}">{{ pinned_post.title }}</a></h2>
-      <div class="row-between small mono muted">
-        <span>{{ pinned_post.created_at|date:"d.m.Y H:i" }} · ♥ {{ pinned_post.likes_count }} · 👁 {{ pinned_post.views_count }}</span>
-        <a href="{{ pinned_post.get_absolute_url }}">Открыть →</a>
+  {% if can_view_full %}
+    <section class="bento-card span-4">
+      <div class="card-kicker">СТАТИСТИКА</div>
+      <div class="stat-grid">
+        <div class="stat-cube">
+          <div class="stat-val">{{ posts_count }}</div>
+          <div class="stat-label">Статей</div>
+        </div>
+        <div class="stat-cube">
+          <div class="stat-val">{{ comments_count }}</div>
+          <div class="stat-label">Комментариев</div>
+        </div>
+        <div class="stat-cube">
+          <div class="stat-val">{{ profile_user.streak_days }}d</div>
+          <div class="stat-label">Серия визитов</div>
+        </div>
+        <div class="stat-cube">
+          <div class="stat-val">{{ profile_user.coins }} ◈</div>
+          <div class="stat-label">Монеты</div>
+        </div>
       </div>
     </section>
-  {% endif %}
 
-  {% if is_own_profile %}
+    {% if pinned_post %}
+      <section class="bento-card span-12 frame-ice_edge">
+        <div class="card-kicker">
+          <span>ЗАКРЕПЛЁННАЯ СТАТЬЯ</span>
+          <span class="premium-badge">PIN</span>
+        </div>
+        <h2 class="card-title"><a href="{{ pinned_post.get_absolute_url }}">{{ pinned_post.title }}</a></h2>
+        <div class="row-between small mono muted">
+          <span>{{ pinned_post.created_at|date:"d.m.Y H:i" }} · ♥ {{ pinned_post.likes_count }} · 👁 {{ pinned_post.views_count }}</span>
+          <a href="{{ pinned_post.get_absolute_url }}">Открыть →</a>
+        </div>
+      </section>
+    {% endif %}
+
+    {% if is_own_profile %}
+      <section class="bento-card span-12">
+        <div class="row-between">
+          <div class="card-kicker">МОИ ЗАКЛАДКИ ({{ bookmarks|length }})</div>
+          <a href="{% url 'blog:list' %}?bookmarked=1" class="btn btn-sm">Все закладки →</a>
+        </div>
+        <div class="bento-grid">
+          {% for bm in bookmarks %}
+            <article class="bento-card bento-card-alt span-4">
+              <div class="small mono muted">@{{ bm.post.author.username }}</div>
+              <h3 class="card-title"><a href="{{ bm.post.get_absolute_url }}">{{ bm.post.title }}</a></h3>
+            </article>
+          {% empty %}
+            <div class="span-12 muted small">Вы ещё не добавили статьи в закладки.</div>
+          {% endfor %}
+        </div>
+      </section>
+    {% endif %}
+
     <section class="bento-card span-12">
-      <div class="row-between">
-        <div class="card-kicker">МОИ ЗАКЛАДКИ ({{ bookmarks|length }})</div>
-        <a href="{% url 'blog:list' %}?bookmarked=1" class="btn btn-sm">Все закладки →</a>
-      </div>
+      <div class="card-kicker">СТАТЬИ АВТОРА</div>
       <div class="bento-grid">
-        {% for bm in bookmarks %}
-          <article class="bento-card bento-card-alt span-4">
-            <div class="small mono muted">@{{ bm.post.author.username }}</div>
-            <h3 class="card-title"><a href="{{ bm.post.get_absolute_url }}">{{ bm.post.title }}</a></h3>
+        {% for post in posts %}
+          <article class="bento-card bento-card-alt span-6">
+            <div class="small mono muted">{{ post.created_at|date:"d.m.Y H:i" }}</div>
+            <h3 class="card-title"><a href="{{ post.get_absolute_url }}">{{ post.title }}</a></h3>
+            <div class="row-between small mono muted">
+              <span>♥ {{ post.likes_count }} · 👁 {{ post.views_count }}</span>
+              <a href="{{ post.get_absolute_url }}">Открыть →</a>
+            </div>
           </article>
         {% empty %}
-          <div class="span-12 muted small">Вы ещё не добавили статьи в закладки.</div>
+          <div class="span-12 muted small">У пользователя пока нет публикаций.</div>
         {% endfor %}
       </div>
     </section>
   {% endif %}
-
-  <section class="bento-card span-12">
-    <div class="card-kicker">СТАТЬИ АВТОРА</div>
-    <div class="bento-grid">
-      {% for post in posts %}
-        <article class="bento-card bento-card-alt span-6">
-          <div class="small mono muted">{{ post.created_at|date:"d.m.Y H:i" }}</div>
-          <h3 class="card-title"><a href="{{ post.get_absolute_url }}">{{ post.title }}</a></h3>
-          <div class="row-between small mono muted">
-            <span>♥ {{ post.likes_count }} · 👁 {{ post.views_count }}</span>
-            <a href="{{ post.get_absolute_url }}">Открыть →</a>
-          </div>
-        </article>
-      {% empty %}
-        <div class="span-12 muted small">У пользователя пока нет публикаций.</div>
-      {% endfor %}
-    </div>
-  </section>
 </div>
 {% endblock %}

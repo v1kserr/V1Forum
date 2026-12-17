@@ -15,20 +15,31 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
     MAX_PAYLOAD_BYTES = 10000
     MAX_TEXT_LEN = 1500
     MAX_CODE_LEN = 4000
+    _ONLINE_CHANNELS: Dict[str, Dict[str, Any]] = {}
 
     async def connect(self) -> None:
         user = self.scope.get("user")
+        entry: Dict[str, Any] = {"user_id": None, "username": None, "hidden": False}
         if user and user.is_authenticated:
-            is_banned = await self._is_user_banned(user.pk)
-            if is_banned:
+            state = await self._get_user_state(user.pk)
+            if state["banned"]:
                 await self.close(code=4003)
                 return
+            entry = {
+                "user_id": user.pk,
+                "username": state["username"],
+                "hidden": state["hide_online"],
+            }
 
+        self._ONLINE_CHANNELS[self.channel_name] = entry
         await self.channel_layer.group_add(self.GROUP_NAME, self.channel_name)
         await self.accept()
+        await self._broadcast_presence()
 
     async def disconnect(self, close_code: int) -> None:
+        self._ONLINE_CHANNELS.pop(self.channel_name, None)
         await self.channel_layer.group_discard(self.GROUP_NAME, self.channel_name)
+        await self._broadcast_presence()
 
     async def receive(self, text_data: str | None = None, bytes_data: bytes | None = None) -> None:
         if not text_data or len(text_data.encode("utf-8")) > self.MAX_PAYLOAD_BYTES:
@@ -40,7 +51,8 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
             await self._send_error("Войдите в аккаунт, чтобы писать в общий чат.")
             return
 
-        if await self._is_user_banned(user.pk):
+        state = await self._get_user_state(user.pk)
+        if state["banned"]:
             await self._send_error("Ваш аккаунт заблокирован.")
             await self.close(code=4003)
             return
@@ -81,6 +93,11 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         if code_lang not in ALLOWED_LANGUAGE_KEYS:
             code_lang = "plaintext"
 
+        spam_ok, spam_err = await self._check_spam(user.pk, f"{raw_text} {raw_code}")
+        if not spam_ok:
+            await self._send_error(spam_err)
+            return
+
         serialized = await self._create_message(user.pk, raw_text, raw_code, code_lang)
         await self.channel_layer.group_send(
             self.GROUP_NAME,
@@ -95,6 +112,38 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
 
     async def chat_delete(self, event: Dict[str, Any]) -> None:
         await self.send(text_data=json.dumps({"type": "delete", "message_id": event["message_id"]}))
+
+    async def chat_presence(self, event: Dict[str, Any]) -> None:
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "presence",
+                    "online_count": event["online_count"],
+                    "online_users": event["online_users"],
+                }
+            )
+        )
+
+    async def _broadcast_presence(self) -> None:
+        visible_names = sorted(
+            {
+                info["username"]
+                for info in self._ONLINE_CHANNELS.values()
+                if info["username"] and not info["hidden"]
+            }
+        )
+        unique_ids = {
+            info["user_id"] if info["user_id"] else ch
+            for ch, info in self._ONLINE_CHANNELS.items()
+        }
+        await self.channel_layer.group_send(
+            self.GROUP_NAME,
+            {
+                "type": "chat.presence",
+                "online_count": len(unique_ids),
+                "online_users": visible_names[:20],
+            },
+        )
 
     async def _send_error(self, message: str) -> None:
         await self.send(text_data=json.dumps({"type": "error", "message": message}))
@@ -115,15 +164,33 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
             await self._send_error("Недостаточно прав или сообщение не найдено.")
 
     @database_sync_to_async
-    def _is_user_banned(self, user_id: int) -> bool:
+    def _get_user_state(self, user_id: int) -> Dict[str, Any]:
         from apps.accounts.models import User
 
-        return User.objects.filter(pk=user_id, is_banned=True).exists()
+        user = User.objects.filter(pk=user_id).first()
+        if not user:
+            return {"banned": True, "username": "", "hide_online": True}
+        return {
+            "banned": user.is_currently_banned,
+            "username": user.username,
+            "hide_online": user.hide_online_status,
+        }
+
+    @database_sync_to_async
+    def _check_spam(self, user_id: int, text: str) -> tuple[bool, str]:
+        from apps.accounts.models import User
+        from apps.moderation.antispam import check_content_for_spam
+
+        user = User.objects.filter(pk=user_id).first()
+        if not user:
+            return False, "Пользователь не найден."
+        return check_content_for_spam(user, text, context="chat")
 
     @database_sync_to_async
     def _create_message(self, user_id: int, text: str, code_snippet: str, code_language: str) -> Dict[str, Any]:
         from apps.accounts.models import User
         from apps.gamification.services import QuestEngine
+        from apps.notifications.services import NotificationService
 
         user = User.objects.get(pk=user_id)
         msg = ChatMessage.objects.create(
@@ -133,6 +200,13 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
             code_language=code_language,
         )
         QuestEngine.record_event(user, "send_chat")
+        if text:
+            NotificationService.notify_mentions(
+                actor=user,
+                text=text,
+                url="/chat/",
+                context_label="в общем чате",
+            )
         local_dt = timezone.localtime(msg.created_at)
         return {
             "id": msg.id,

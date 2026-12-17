@@ -1,3 +1,4 @@
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch
 
@@ -7,13 +8,16 @@ from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 
-from apps.accounts.models import User
+from apps.accounts.models import User, UserFollow
 from apps.accounts.oauth import resolve_or_create_google_user
 from apps.blog.models import Comment, Post, PostBookmark, Tag, build_comment_tree
 from apps.core.markdown_utils import highlight_code_snippet, render_safe_markdown
 from apps.gamification.models import Quest
+from apps.moderation.models import Report, SpamRule
+from apps.notifications.models import Notification
 from config.asgi import application
 
 
@@ -310,6 +314,56 @@ class SecurityAndCoreTests(TestCase):
             self.assertEqual(cb.status_code, 302)
             self.assertEqual(int(self.client.session["_auth_user_id"]), new_user.pk)
 
+        # Cannot unlink Google without usable password
+        self.client.post(reverse("accounts:google_unlink"))
+        new_user.refresh_from_db()
+        self.assertEqual(new_user.google_sub, "google-sub-12345")
+
+        # Set password for Google-only user -> then unlink succeeds
+        self.client.post(
+            reverse("accounts:settings"),
+            {
+                "action": "password",
+                "new_password1": "AddedStr0ng!Pass#2026",
+                "new_password2": "AddedStr0ng!Pass#2026",
+            },
+        )
+        new_user.refresh_from_db()
+        self.assertTrue(new_user.has_usable_password())
+
+        self.client.post(reverse("accounts:google_unlink"))
+        new_user.refresh_from_db()
+        self.assertIsNone(new_user.google_sub)
+
+        # Re-link Google account from settings
+        link_redir = self.client.get(reverse("accounts:google_link"))
+        self.assertEqual(link_redir.status_code, 302)
+        link_state = self.client.session["google_oauth_state"]
+        with patch(
+            "apps.accounts.views.exchange_google_code",
+            return_value={
+                "sub": "google-sub-relinked-777",
+                "email": "winter.dev@gmail.com",
+                "email_verified": True,
+                "picture": "https://lh3.googleusercontent.com/a/avatar123",
+            },
+        ):
+            self.client.get(reverse("accounts:google_callback"), {"state": link_state, "code": "link-code"})
+        new_user.refresh_from_db()
+        self.assertEqual(new_user.google_sub, "google-sub-relinked-777")
+
+        # Logout other sessions & JSON data export
+        other_client = Client()
+        other_client.force_login(new_user)
+        other_session_key = other_client.session.session_key
+        self.client.post(reverse("accounts:logout_others"))
+        from django.contrib.sessions.models import Session
+        self.assertFalse(Session.objects.filter(session_key=other_session_key).exists())
+
+        export_resp = self.client.get(reverse("accounts:export_data"))
+        self.assertEqual(export_resp.status_code, 200)
+        self.assertIn(b"winter.dev", export_resp.content)
+
     def test_moderation_panel_permissions_and_actions(self) -> None:
         Post.objects.create(author=self.user, title="Мониторинг и логи", body_markdown="Тестовая статья для проверки метрик.")
 
@@ -403,6 +457,148 @@ class SecurityAndCoreTests(TestCase):
         self.assertContains(editor_resp, 'data-md-action="code_block"')
         self.assertContains(editor_resp, "editor.js?v=")
 
+    def test_notifications_mentions_follow_privacy_and_appearance(self) -> None:
+        self.client.force_login(self.user)
+
+        # Appearance (light theme + classic layout) and Privacy
+        self.client.post(
+            reverse("accounts:settings"),
+            {"action": "appearance", "theme_choice": "light", "layout_style": "classic"},
+        )
+        self.client.post(
+            reverse("accounts:settings"),
+            {"action": "privacy", "is_profile_private": "on", "allow_follows": "on", "allow_mentions": "on"},
+        )
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.theme_choice, "light")
+        self.assertEqual(self.user.layout_style, "classic")
+        self.assertTrue(self.user.is_profile_private)
+
+        home = self.client.get(reverse("core:home"))
+        self.assertContains(home, 'data-theme="light"')
+        self.assertContains(home, 'data-layout="classic"')
+
+        # Private profile hides posts from other users
+        Post.objects.create(author=self.user, title="Secret Profile Post", body_markdown="Some markdown text over twenty chars.")
+        self.client.force_login(self.mod)
+        prof = self.client.get(reverse("accounts:profile", args=[self.user.username]))
+        self.assertNotContains(prof, "Secret Profile Post")
+        self.assertContains(prof, "скрыл содержимое профиля")
+
+        # Follow & following feed
+        self.client.post(reverse("accounts:toggle_follow", args=[self.user.username]))
+        self.assertTrue(UserFollow.objects.filter(follower=self.mod, following=self.user).exists())
+        feed = self.client.get(reverse("blog:list") + "?following=1")
+        self.assertContains(feed, "Secret Profile Post")
+
+        # Mention + solution notifications
+        admin_post = Post.objects.create(author=self.admin, title="Question Post", body_markdown="How to fix X in Django 5 safely?")
+        self.client.post(
+            reverse("blog:comment", args=[admin_post.slug]),
+            {"body_markdown": f"Привет @{self.user.username}, попробуй это решение!"},
+        )
+        self.assertTrue(
+            Notification.objects.filter(recipient=self.user, notif_type=Notification.NotifType.MENTION).exists()
+        )
+        self.assertTrue(
+            Notification.objects.filter(recipient=self.admin, notif_type=Notification.NotifType.REPLY).exists()
+        )
+
+    def test_comment_edit_delete_solution_and_rss(self) -> None:
+        post = Post.objects.create(author=self.admin, title="RSS & Solution Post", body_markdown="Body text over twenty characters here.")
+        c = Comment.objects.create(post=post, author=self.user, body_markdown="Initial answer")
+
+        # Author edits own comment
+        self.client.force_login(self.user)
+        self.client.post(reverse("blog:comment_edit", args=[c.pk]), {"body_markdown": "Updated answer"})
+        c.refresh_from_db()
+        self.assertTrue(c.is_edited)
+        self.assertIn("Updated answer", c.body_html)
+
+        # Post author marks comment as solution
+        self.client.force_login(self.admin)
+        self.client.post(reverse("blog:comment_solution", args=[post.slug, c.pk]))
+        c.refresh_from_db()
+        self.assertTrue(c.is_solution)
+        self.assertTrue(
+            Notification.objects.filter(recipient=self.user, notif_type=Notification.NotifType.SOLUTION).exists()
+        )
+
+        # RSS feed works
+        rss = self.client.get("/rss/")
+        self.assertEqual(rss.status_code, 200)
+        self.assertContains(rss, "RSS &amp; Solution Post")
+
+        # Owner deletes own comment (soft-hide)
+        self.client.force_login(self.user)
+        self.client.post(reverse("blog:comment_delete", args=[c.pk]))
+        c.refresh_from_db()
+        self.assertTrue(c.is_hidden)
+
+    def test_antispam_reports_timed_ban_mute_and_shop_extras(self) -> None:
+        SpamRule.objects.create(phrase="free-crypto-scam", note="Spam domain")
+        # Brand new user trying to post external links >1 -> blocked
+        self.client.force_login(self.user)
+        spam_post = self.client.post(
+            reverse("blog:create"),
+            {
+                "title": "Spammy links post",
+                "body_markdown": "Check https://a.example.com and https://b.example.com right now!",
+            },
+        )
+        self.assertEqual(spam_post.status_code, 400)
+
+        # Honeypot blocks comment
+        post = Post.objects.create(author=self.admin, title="Target Post For Report", body_markdown="Clean content over twenty characters.")
+        self.client.post(
+            reverse("blog:comment", args=[post.slug]),
+            {"body_markdown": "Bot comment", "website_hp": "http://bot.spam"},
+        )
+        self.assertEqual(Comment.objects.filter(post=post).count(), 0)
+
+        # Stop-word 3 strikes -> automatic 15m mute
+        for _ in range(3):
+            self.client.post(
+                reverse("blog:comment", args=[post.slug]),
+                {"body_markdown": "Visit free-crypto-scam now"},
+            )
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_currently_muted)
+
+        # User submits report -> admin resolves and hides post
+        self.client.post(
+            reverse("moderation:submit_report"),
+            {"target_type": "post", "target_id": str(post.pk), "reason": "spam"},
+        )
+        rep = Report.objects.get(reporter=self.user, target_id=post.pk)
+        self.client.force_login(self.admin)
+        self.client.post(reverse("moderation:resolve_report", args=[rep.pk]), {"decision": "hide"})
+        post.refresh_from_db()
+        self.assertTrue(post.is_hidden)
+
+        # Timed ban auto-lifts when expired
+        self.user.is_banned = True
+        self.user.banned_until = timezone.now() - timedelta(minutes=1)
+        self.user.save(update_fields=["is_banned", "banned_until"])
+        self.client.force_login(self.user)
+        ok = self.client.get(reverse("core:home"))
+        self.assertEqual(ok.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_banned)
+
+        # Shop: promote post (60) + legend badge (250) + leaderboard
+        self.user.coins = 350
+        self.user.save(update_fields=["coins"])
+        my_post = Post.objects.create(author=self.user, title="My Good Post", body_markdown="Good content over twenty chars.")
+        self.client.post(reverse("gamification:promote_post"), {"post_id": str(my_post.pk)})
+        self.client.post(reverse("gamification:buy_legend"))
+        self.user.refresh_from_db()
+        my_post.refresh_from_db()
+        self.assertEqual(self.user.coins, 40)
+        self.assertTrue(self.user.has_legend_badge)
+        self.assertTrue(my_post.is_promoted)
+        self.assertEqual(self.client.get(reverse("gamification:leaderboard")).status_code, 200)
+
 
 class WebSocketChatTests(TransactionTestCase):
     def setUp(self) -> None:
@@ -429,6 +625,11 @@ class WebSocketChatTests(TransactionTestCase):
             )
             connected, _ = await communicator.connect()
             self.assertTrue(connected)
+
+            presence = await communicator.receive_json_from()
+            self.assertEqual(presence["type"], "presence")
+            self.assertGreaterEqual(presence["online_count"], 1)
+            self.assertIn("ws_tester", presence["online_users"])
 
             await communicator.send_json_to(
                 {

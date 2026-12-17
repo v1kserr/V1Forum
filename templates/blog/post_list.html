@@ -26,10 +26,11 @@
       </select>
       <button type="submit" class="btn">Найти</button>
       {% if user.is_authenticated %}
-        <a href="{% url 'accounts:settings' %}#recommendations" class="btn">Настроить рекомендации</a>
+        <a href="{% url 'accounts:settings' %}?tab=recommendations" class="btn">Настроить рекомендации</a>
+        <a href="{% url 'blog:list' %}?following=1" class="btn {% if following_only %}btn-primary{% endif %}">Подписки</a>
         <a href="{% url 'blog:list' %}?bookmarked=1" class="btn {% if bookmarked_only %}btn-primary{% endif %}">Закладки</a>
       {% endif %}
-      {% if active_tag or query or bookmarked_only %}
+      {% if active_tag or query or bookmarked_only or following_only %}
         <a href="{% url 'blog:list' %}" class="btn">Сброс</a>
       {% endif %}
     </form>
@@ -50,6 +51,9 @@
           <a href="{% url 'accounts:profile' post.author.username %}">@{{ post.author.username }}</a>
           {% if post.author.active_badge_label %}
             <span class="premium-badge">{{ post.author.active_badge_label }}</span>
+          {% endif %}
+          {% if post.is_promoted %}
+            <span class="mod-badge">PROMO</span>
           {% endif %}
         </span>
         <span>{{ post.created_at|date:"d.m.Y H:i" }}</span>

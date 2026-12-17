@@ -10,12 +10,16 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from apps.accounts.models import UserFollow
 from apps.blog.forms import CommentForm, PostForm
 from apps.blog.models import Comment, Post, PostBookmark, PostLike, Tag, build_comment_tree
 from apps.blog.recommendations import get_recommended_posts
 from apps.core.markdown_utils import ALLOWED_CODE_LANGUAGES
 from apps.core.ratelimit import check_rate_limit
 from apps.gamification.services import QuestEngine
+from apps.moderation.antispam import check_content_for_spam
+from apps.notifications.models import Notification
+from apps.notifications.services import NotificationService
 
 
 def post_list_view(request: HttpRequest) -> HttpResponse:
@@ -23,6 +27,7 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
     query = request.GET.get("q", "").strip()[:100]
     sort = request.GET.get("sort", "new").strip()
     bookmarked_only = request.GET.get("bookmarked", "") == "1" and request.user.is_authenticated
+    following_only = request.GET.get("following", "") == "1" and request.user.is_authenticated
 
     posts_qs = (
         Post.objects.filter(is_hidden=False)
@@ -36,6 +41,9 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
         posts_qs = posts_qs.filter(tags=active_tag)
     if bookmarked_only:
         posts_qs = posts_qs.filter(bookmarks__user=request.user)
+    if following_only:
+        followed_ids = UserFollow.objects.filter(follower=request.user).values_list("following_id", flat=True)
+        posts_qs = posts_qs.filter(author_id__in=followed_ids)
     if query:
         posts_qs = posts_qs.filter(Q(title__icontains=query) | Q(body_markdown__icontains=query))
 
@@ -65,7 +73,8 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
             "query": query,
             "sort": sort,
             "bookmarked_only": bookmarked_only,
-            "noindex": bool(query or bookmarked_only),
+            "following_only": following_only,
+            "noindex": bool(query or bookmarked_only or following_only),
         },
     )
 
@@ -87,6 +96,7 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
         .order_by("created_at")
     )
     comment_tree = build_comment_tree(comments)
+    solution_comment = next((c for c in comments if c.is_solution), None)
     user_liked = False
     user_bookmarked = False
     if request.user.is_authenticated:
@@ -129,6 +139,7 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
             "post": post,
             "comments_count": len(comments),
             "comment_tree": comment_tree,
+            "solution_comment": solution_comment,
             "comment_form": CommentForm(),
             "user_liked": user_liked,
             "user_bookmarked": user_bookmarked,
@@ -141,18 +152,49 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
 @login_required
 def post_create_view(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
+        if request.POST.get("website_hp", "").strip():
+            messages.error(request, "Антибот-проверка не пройдена.")
+            return render(
+                request,
+                "blog/post_form.html",
+                {"form": PostForm(request.POST), "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
+                status=400,
+            )
+
         allowed, _, retry_after = check_rate_limit("create_post", str(request.user.pk), limit=5, window_seconds=600)
         if not allowed:
             messages.error(request, f"Слишком частое создание постов. Подождите {retry_after} сек.")
-            return render(request, "blog/post_form.html", {"form": PostForm(request.POST), "is_edit": False}, status=429)
+            return render(
+                request,
+                "blog/post_form.html",
+                {"form": PostForm(request.POST), "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
+                status=429,
+            )
 
         form = PostForm(request.POST)
         if form.is_valid():
+            combined_text = f"{form.cleaned_data['title']} {form.cleaned_data['body_markdown']}"
+            spam_ok, spam_err = check_content_for_spam(request.user, combined_text, context="post")
+            if not spam_ok:
+                messages.error(request, spam_err)
+                return render(
+                    request,
+                    "blog/post_form.html",
+                    {"form": form, "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
+                    status=400,
+                )
+
             post = form.save(commit=False)
             post.author = request.user
             post.save()
             form.save_tags(post)
             rewarded = QuestEngine.record_event(request.user, "create_post")
+            NotificationService.notify_mentions(
+                actor=request.user,
+                text=post.body_markdown,
+                url=post.get_absolute_url(),
+                context_label=f"в статье «{post.title[:50]}»",
+            )
             messages.success(request, "Статья опубликована.")
             for q_msg in rewarded:
                 messages.success(request, q_msg)
@@ -176,6 +218,16 @@ def post_edit_view(request: HttpRequest, slug: str) -> HttpResponse:
     if request.method == "POST":
         form = PostForm(request.POST, instance=post)
         if form.is_valid():
+            combined_text = f"{form.cleaned_data['title']} {form.cleaned_data['body_markdown']}"
+            spam_ok, spam_err = check_content_for_spam(request.user, combined_text, context="post")
+            if not spam_ok:
+                messages.error(request, spam_err)
+                return render(
+                    request,
+                    "blog/post_form.html",
+                    {"form": form, "post": post, "is_edit": True, "code_languages": ALLOWED_CODE_LANGUAGES},
+                    status=400,
+                )
             updated_post = form.save()
             form.save_tags(updated_post)
             messages.success(request, "Статья обновлена.")
@@ -222,6 +274,16 @@ def post_like_toggle_api(request: HttpRequest, slug: str) -> JsonResponse:
             liked = True
         post.save(update_fields=["likes_count"])
 
+    if liked:
+        NotificationService.notify(
+            recipient=post.author,
+            actor=request.user,
+            notif_type=Notification.NotifType.LIKE,
+            title=f"@{request.user.username} оценил вашу статью «{post.title[:50]}»",
+            url=post.get_absolute_url(),
+            deduplicate=True,
+        )
+
     return JsonResponse({"liked": liked, "likes_count": post.likes_count})
 
 
@@ -249,6 +311,10 @@ def post_bookmark_toggle_api(request: HttpRequest, slug: str) -> JsonResponse:
 @require_POST
 def comment_create_view(request: HttpRequest, slug: str) -> HttpResponse:
     post = get_object_or_404(Post, slug=slug, is_hidden=False)
+    if request.POST.get("website_hp", "").strip():
+        messages.error(request, "Антибот-проверка не пройдена.")
+        return redirect("blog:detail", slug=post.slug)
+
     allowed, _, retry_after = check_rate_limit("create_comment", str(request.user.pk), limit=10, window_seconds=120)
     if not allowed:
         messages.error(request, f"Слишком частые комментарии. Подождите {retry_after} сек.")
@@ -256,6 +322,11 @@ def comment_create_view(request: HttpRequest, slug: str) -> HttpResponse:
 
     form = CommentForm(request.POST)
     if form.is_valid():
+        spam_ok, spam_err = check_content_for_spam(request.user, form.cleaned_data["body_markdown"], context="comment")
+        if not spam_ok:
+            messages.error(request, spam_err)
+            return redirect("blog:detail", slug=post.slug)
+
         parent_obj = None
         raw_parent_id = request.POST.get("parent_id", "").strip()
         if raw_parent_id:
@@ -273,6 +344,36 @@ def comment_create_view(request: HttpRequest, slug: str) -> HttpResponse:
         comment.author = request.user
         comment.parent = parent_obj
         comment.save()
+
+        notified_ids = []
+        if parent_obj and parent_obj.author_id != request.user.id:
+            NotificationService.notify(
+                recipient=parent_obj.author,
+                actor=request.user,
+                notif_type=Notification.NotifType.REPLY,
+                title=f"@{request.user.username} ответил на ваш комментарий в «{post.title[:50]}»",
+                url=post.get_absolute_url(),
+            )
+            notified_ids.append(parent_obj.author_id)
+
+        if post.author_id != request.user.id and post.author_id not in notified_ids:
+            NotificationService.notify(
+                recipient=post.author,
+                actor=request.user,
+                notif_type=Notification.NotifType.REPLY,
+                title=f"@{request.user.username} прокомментировал статью «{post.title[:50]}»",
+                url=post.get_absolute_url(),
+            )
+            notified_ids.append(post.author_id)
+
+        NotificationService.notify_mentions(
+            actor=request.user,
+            text=comment.body_markdown,
+            url=post.get_absolute_url(),
+            context_label=f"в комментарии к «{post.title[:45]}»",
+            exclude_ids=notified_ids,
+        )
+
         rewarded = QuestEngine.record_event(request.user, "create_comment")
         messages.success(request, "Комментарий добавлен.")
         for q_msg in rewarded:
@@ -281,4 +382,69 @@ def comment_create_view(request: HttpRequest, slug: str) -> HttpResponse:
         for err in form.errors.values():
             messages.error(request, err[0])
 
+    return redirect("blog:detail", slug=post.slug)
+
+
+@login_required
+def comment_edit_view(request: HttpRequest, comment_id: int) -> HttpResponse:
+    comment = get_object_or_404(Comment.objects.select_related("post"), pk=comment_id, is_hidden=False)
+    if comment.author_id != request.user.id and not request.user.is_moderator_or_admin:
+        raise PermissionDenied("Нет прав на редактирование комментария.")
+
+    if request.method == "POST":
+        form = CommentForm(request.POST, instance=comment)
+        if form.is_valid():
+            spam_ok, spam_err = check_content_for_spam(request.user, form.cleaned_data["body_markdown"], context="comment")
+            if not spam_ok:
+                messages.error(request, spam_err)
+                return render(request, "blog/comment_edit.html", {"form": form, "comment": comment}, status=400)
+            edited = form.save(commit=False)
+            edited.is_edited = True
+            edited.save()
+            messages.success(request, "Комментарий обновлён.")
+            return redirect("blog:detail", slug=comment.post.slug)
+    else:
+        form = CommentForm(instance=comment)
+
+    return render(request, "blog/comment_edit.html", {"form": form, "comment": comment})
+
+
+@login_required
+@require_POST
+def comment_delete_view(request: HttpRequest, comment_id: int) -> HttpResponse:
+    comment = get_object_or_404(Comment.objects.select_related("post"), pk=comment_id, is_hidden=False)
+    if comment.author_id != request.user.id and not request.user.is_moderator_or_admin:
+        raise PermissionDenied("Нет прав на удаление комментария.")
+    comment.is_hidden = True
+    comment.is_solution = False
+    comment.save(update_fields=["is_hidden", "is_solution"])
+    messages.info(request, "Комментарий удалён.")
+    return redirect("blog:detail", slug=comment.post.slug)
+
+
+@login_required
+@require_POST
+def comment_solution_view(request: HttpRequest, slug: str, comment_id: int) -> HttpResponse:
+    post = get_object_or_404(Post, slug=slug, is_hidden=False)
+    if post.author_id != request.user.id and not request.user.is_moderator_or_admin:
+        raise PermissionDenied("Только автор статьи или модератор может выбрать решение.")
+
+    comment = get_object_or_404(Comment, pk=comment_id, post=post, is_hidden=False)
+    with transaction.atomic():
+        new_state = not comment.is_solution
+        Comment.objects.filter(post=post, is_solution=True).update(is_solution=False)
+        comment.is_solution = new_state
+        comment.save(update_fields=["is_solution"])
+
+    if new_state:
+        NotificationService.notify(
+            recipient=comment.author,
+            actor=request.user,
+            notif_type=Notification.NotifType.SOLUTION,
+            title=f"Ваш комментарий отмечен как решение в «{post.title[:50]}»",
+            url=post.get_absolute_url(),
+        )
+        messages.success(request, "Комментарий отмечен как решение.")
+    else:
+        messages.info(request, "Отметка решения снята.")
     return redirect("blog:detail", slug=post.slug)

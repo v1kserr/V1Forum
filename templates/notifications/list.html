@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block title %}Уведомления — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="row-between">
+      <div>
+        <div class="card-kicker">INBOX // NOTIFICATIONS</div>
+        <h1 class="card-title">Уведомления ({% if unread_count %}новых: {{ unread_count }}{% else %}все прочитаны{% endif %})</h1>
+      </div>
+      {% if unread_count %}
+        <form method="post" action="{% url 'notifications:mark_all_read' %}">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-sm btn-primary">Отметить все прочитанными</button>
+        </form>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="bento-card span-12">
+    {% for n in notifications %}
+      <div class="comment-card {% if not n.is_read %}hl-ice{% endif %}">
+        <div class="row-between">
+          <div class="row-gap">
+            <span class="mod-badge">{{ n.get_notif_type_display|upper }}</span>
+            <span>{{ n.title }}</span>
+          </div>
+          <div class="row-gap">
+            <span class="mono small muted">{{ n.created_at|date:"d.m.Y H:i" }}</span>
+            <form method="post" action="{% url 'notifications:mark_read' n.pk %}" class="inline-form">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm">{% if n.url %}Открыть →{% else %}Прочитано{% endif %}</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    {% empty %}
+      <p class="muted small">Уведомлений пока нет.</p>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

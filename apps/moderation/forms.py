@@ -1,6 +1,7 @@
 from django import forms
 
 from apps.gamification.models import Quest
+from apps.moderation.models import SpamRule
 
 
 class QuestManageForm(forms.ModelForm):
@@ -31,4 +32,24 @@ class QuestManageForm(forms.ModelForm):
         val = self.cleaned_data["reward_coins"]
         if val < 1 or val > 100000:
             raise forms.ValidationError("Награда должна быть от 1 до 100000.")
+        return val
+
+
+class SpamRuleForm(forms.ModelForm):
+    class Meta:
+        model = SpamRule
+        fields = ("phrase", "note")
+        labels = {
+            "phrase": "Стоп-фраза или домен",
+            "note": "Комментарий",
+        }
+        widgets = {
+            "phrase": forms.TextInput(attrs={"placeholder": "Например: casino-bonus"}),
+            "note": forms.TextInput(attrs={"placeholder": "Причина блокировки"}),
+        }
+
+    def clean_phrase(self) -> str:
+        val = self.cleaned_data["phrase"].strip().lower()
+        if len(val) < 3:
+            raise forms.ValidationError("Фраза должна содержать минимум 3 символа.")
         return val

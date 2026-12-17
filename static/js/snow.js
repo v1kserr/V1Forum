@@ -64,6 +64,7 @@
 
   function step() {
     ctx.clearRect(0, 0, width, height);
+    const isLight = body.getAttribute("data-theme") === "light";
     if (enabled) {
       for (let i = 0; i < flakes.length; i++) {
         const f = flakes[i];
@@ -75,7 +76,9 @@
         }
         if (f.x < 0) f.x = width;
         if (f.x > width) f.x = 0;
-        ctx.fillStyle = "rgba(228, 230, 235, " + f.alpha.toFixed(2) + ")";
+        ctx.fillStyle = isLight
+          ? "rgba(59, 91, 124, " + (f.alpha + 0.08).toFixed(2) + ")"
+          : "rgba(228, 230, 235, " + f.alpha.toFixed(2) + ")";
         ctx.fillRect(Math.round(f.x), Math.round(f.y), f.size, f.size);
       }
     }

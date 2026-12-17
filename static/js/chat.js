@@ -4,6 +4,8 @@
   const chatLog = document.getElementById("chat-log");
   const chatForm = document.getElementById("chat-form");
   const statusEl = document.getElementById("chat-ws-status");
+  const onlineCountEl = document.getElementById("chat-online-count");
+  const onlineUsersEl = document.getElementById("chat-online-users");
   const errorEl = document.getElementById("chat-error-box");
   const toggleCodeBtn = document.getElementById("chat-toggle-code");
   const codePanel = document.getElementById("chat-code-panel");
@@ -109,6 +111,32 @@
         }
       });
       right.appendChild(delBtn);
+    } else if (currentUser) {
+      const repBtn = document.createElement("button");
+      repBtn.type = "button";
+      repBtn.className = "btn btn-sm";
+      repBtn.textContent = "⚑";
+      repBtn.title = "Пожаловаться на сообщение";
+      repBtn.addEventListener("click", async function () {
+        const body = new URLSearchParams({
+          target_type: "chat",
+          target_id: String(msg.id),
+          reason: "spam",
+        });
+        const resp = await fetch("/panel/report/", {
+          method: "POST",
+          headers: {
+            "X-CSRFToken": window.v1GetCsrfToken(),
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          credentials: "same-origin",
+          body: body.toString(),
+        });
+        const resData = await resp.json();
+        showError(resData.message || resData.error || "Жалоба отправлена.");
+      });
+      right.appendChild(repBtn);
     }
 
     head.appendChild(left);
@@ -147,6 +175,29 @@
     });
   });
 
+  chatLog.querySelectorAll("[data-ws-report-id]").forEach(function (btn) {
+    btn.addEventListener("click", async function () {
+      const msgId = btn.getAttribute("data-ws-report-id");
+      const body = new URLSearchParams({
+        target_type: "chat",
+        target_id: String(msgId),
+        reason: "spam",
+      });
+      const resp = await fetch("/panel/report/", {
+        method: "POST",
+        headers: {
+          "X-CSRFToken": window.v1GetCsrfToken(),
+          "Accept": "application/json",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        credentials: "same-origin",
+        body: body.toString(),
+      });
+      const resData = await resp.json();
+      showError(resData.message || resData.error || "Жалоба отправлена.");
+    });
+  });
+
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = proto + "//" + window.location.host + "/ws/chat/global/";
   let socket = null;
@@ -170,6 +221,12 @@
         } else if (payload.type === "delete" && payload.message_id) {
           const target = chatLog.querySelector('[data-msg-id="' + String(payload.message_id) + '"]');
           if (target) target.remove();
+        } else if (payload.type === "presence") {
+          if (onlineCountEl) onlineCountEl.textContent = String(payload.online_count || 0);
+          if (onlineUsersEl) {
+            const users = Array.isArray(payload.online_users) ? payload.online_users : [];
+            onlineUsersEl.textContent = users.length ? users.map(function (u) { return "@" + u; }).join(", ") : "Только вы / анонимы";
+          }
         } else if (payload.type === "error") {
           showError(payload.message || "Ошибка чата.");
         }

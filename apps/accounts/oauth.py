@@ -110,7 +110,7 @@ def resolve_or_create_google_user(userinfo: Dict[str, Any]) -> Tuple[Optional[Us
         user = User.objects.filter(email__iexact=email).first()
 
     if user is not None:
-        if user.is_banned:
+        if user.is_currently_banned:
             return None, f"Аккаунт заблокирован: {user.ban_reason or 'Нарушение правил.'}"
         update_fields = []
         if not user.google_sub:
@@ -134,3 +134,23 @@ def resolve_or_create_google_user(userinfo: Dict[str, Any]) -> Tuple[Optional[Us
     user.set_unusable_password()
     user.save()
     return user, ""
+
+
+def link_google_account(user: User, userinfo: Dict[str, Any]) -> Tuple[bool, str]:
+    sub = str(userinfo.get("sub", "")).strip()
+    email_verified = bool(userinfo.get("email_verified"))
+    avatar = _safe_avatar_url(str(userinfo.get("picture", "")).strip())
+
+    if not sub or not email_verified:
+        return False, "Google не подтвердил email-адрес этого аккаунта."
+
+    if User.objects.filter(google_sub=sub).exclude(pk=user.pk).exists():
+        return False, "Этот Google-аккаунт уже привязан к другому пользователю."
+
+    user.google_sub = sub
+    update_fields = ["google_sub"]
+    if avatar and not user.avatar_url:
+        user.avatar_url = avatar
+        update_fields.append("avatar_url")
+    user.save(update_fields=update_fields)
+    return True, "Google-аккаунт успешно привязан к вашему профилю."

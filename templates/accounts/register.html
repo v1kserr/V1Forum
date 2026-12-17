@@ -19,6 +19,10 @@
 
     <form method="post" action="{% url 'accounts:register' %}">
       {% csrf_token %}
+      <div class="hp-trap" aria-hidden="true">
+        <label for="id_website_hp">Website</label>
+        <input type="text" name="website_hp" id="id_website_hp" tabindex="-1" autocomplete="off">
+      </div>
       {% for field in form %}
         <div class="form-field">
           <label for="{{ field.id_for_label }}">{{ field.label }}</label>

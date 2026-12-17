@@ -130,3 +130,28 @@ certbot --nginx -d v1-forum.duckdns.org
 ```bash
 ./venv/bin/python manage.py test -v 2
 ```
+
+---
+
+## Масштабирование и резервное копирование
+
+### Подключение Redis (для WebSockets в продакшене)
+
+```bash
+apt install -y redis-server
+./venv/bin/python -m pip install channels-redis
+```
+Добавьте в `/opt/v1forum/.env`:
+```env
+REDIS_URL=redis://127.0.0.1:6379/0
+```
+И перезапустите `systemctl restart v1forum`.
+
+### Ежедневный бэкап SQLite по cron
+
+```bash
+chmod +x /opt/v1forum/deploy/backup_db.sh
+crontab -e
+# Добавьте строку (ежедневно в 03:30):
+30 3 * * * /opt/v1forum/deploy/backup_db.sh >> /var/log/v1forum-backup.log 2>&1
+```

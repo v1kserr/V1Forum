@@ -1,14 +1,21 @@
-from datetime import date
-
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Count, Q, Sum
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
-from django.utils import timezone
 from django.views.decorators.http import require_POST
+from django.utils import timezone
 
+from apps.accounts.models import User
+from apps.blog.models import Post
 from apps.gamification.models import CoinTransaction, Quest, UserQuestProgress
-from apps.gamification.services import ONCE_SENTINEL_DATE, PREMIUM_PLANS, ShopService
+from apps.gamification.services import (
+    LEGEND_BADGE_COST,
+    ONCE_SENTINEL_DATE,
+    PREMIUM_PLANS,
+    PROMOTE_POST_COST,
+    ShopService,
+)
 
 
 def quests_view(request: HttpRequest) -> HttpResponse:
@@ -55,11 +62,17 @@ def quests_view(request: HttpRequest) -> HttpResponse:
 
 
 def shop_view(request: HttpRequest) -> HttpResponse:
+    user_posts = []
+    if request.user.is_authenticated:
+        user_posts = Post.objects.filter(author=request.user, is_hidden=False).order_by("-created_at")[:20]
     return render(
         request,
         "gamification/shop.html",
         {
             "plans": list(PREMIUM_PLANS.values()),
+            "user_posts": user_posts,
+            "promote_cost": PROMOTE_POST_COST,
+            "legend_cost": LEGEND_BADGE_COST,
         },
     )
 
@@ -74,3 +87,52 @@ def buy_premium_view(request: HttpRequest) -> HttpResponse:
     else:
         messages.error(request, msg)
     return redirect("gamification:shop")
+
+
+@login_required
+@require_POST
+def promote_post_view(request: HttpRequest) -> HttpResponse:
+    try:
+        post_id = int(request.POST.get("post_id", "0"))
+    except ValueError:
+        post_id = 0
+    ok, msg = ShopService.promote_post(request.user, post_id)
+    if ok:
+        messages.success(request, msg)
+    else:
+        messages.error(request, msg)
+    return redirect("gamification:shop")
+
+
+@login_required
+@require_POST
+def buy_legend_badge_view(request: HttpRequest) -> HttpResponse:
+    ok, msg = ShopService.buy_legend_badge(request.user)
+    if ok:
+        messages.success(request, msg)
+    else:
+        messages.error(request, msg)
+    return redirect("gamification:shop")
+
+
+def leaderboard_view(request: HttpRequest) -> HttpResponse:
+    public_users = User.objects.filter(is_banned=False, is_profile_private=False)
+    top_coins = public_users.order_by("-coins", "-streak_days")[:15]
+    top_streaks = public_users.filter(streak_days__gt=0).order_by("-streak_days", "-coins")[:15]
+    top_authors = (
+        public_users.annotate(
+            posts_cnt=Count("posts", filter=Q(posts__is_hidden=False), distinct=True),
+            likes_received=Sum("posts__likes_count", filter=Q(posts__is_hidden=False)),
+        )
+        .filter(posts_cnt__gt=0)
+        .order_by("-likes_received", "-posts_cnt")[:15]
+    )
+    return render(
+        request,
+        "gamification/leaderboard.html",
+        {
+            "top_coins": top_coins,
+            "top_streaks": top_streaks,
+            "top_authors": top_authors,
+        },
+    )

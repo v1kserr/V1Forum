@@ -6,9 +6,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.accounts.models import User
+from apps.blog.models import Post
 from apps.gamification.models import CoinTransaction, Quest, UserQuestProgress
 
 ONCE_SENTINEL_DATE = date(2000, 1, 1)
+PROMOTE_POST_COST = 60
+LEGEND_BADGE_COST = 250
 
 
 @dataclass(frozen=True)
@@ -129,3 +132,49 @@ class ShopService:
                 reason=f"Покупка {plan.title}",
             )
         return True, f"Подписка «{plan.title}» активирована!"
+
+    @staticmethod
+    def promote_post(user: User, post_id: int) -> Tuple[bool, str]:
+        with transaction.atomic():
+            locked_user = User.objects.select_for_update().get(pk=user.pk)
+            if locked_user.coins < PROMOTE_POST_COST:
+                return False, f"Недостаточно монет. Нужно {PROMOTE_POST_COST}, доступно {locked_user.coins}."
+
+            post = Post.objects.select_for_update().filter(pk=post_id, author=locked_user, is_hidden=False).first()
+            if not post:
+                return False, "Статья не найдена или не принадлежит вам."
+
+            now = timezone.now()
+            base_dt = post.promoted_until if (post.promoted_until and post.promoted_until > now) else now
+            post.promoted_until = base_dt + timedelta(hours=24)
+            post.save(update_fields=["promoted_until"])
+
+            locked_user.coins -= PROMOTE_POST_COST
+            locked_user.save(update_fields=["coins"])
+
+            CoinTransaction.objects.create(
+                user=locked_user,
+                amount=-PROMOTE_POST_COST,
+                reason=f"Продвижение статьи на 24ч: {post.title[:50]}",
+            )
+        return True, f"Статья «{post.title}» поднята в рекомендациях на 24 часа!"
+
+    @staticmethod
+    def buy_legend_badge(user: User) -> Tuple[bool, str]:
+        with transaction.atomic():
+            locked_user = User.objects.select_for_update().get(pk=user.pk)
+            if locked_user.has_legend_badge:
+                return False, "У вас уже разблокирован эксклюзивный бейдж ❄ LEGEND."
+            if locked_user.coins < LEGEND_BADGE_COST:
+                return False, f"Недостаточно монет. Нужно {LEGEND_BADGE_COST}, доступно {locked_user.coins}."
+
+            locked_user.coins -= LEGEND_BADGE_COST
+            locked_user.has_legend_badge = True
+            locked_user.save(update_fields=["coins", "has_legend_badge"])
+
+            CoinTransaction.objects.create(
+                user=locked_user,
+                amount=-LEGEND_BADGE_COST,
+                reason="Покупка бейджа ❄ LEGEND",
+            )
+        return True, "Эксклюзивный бейдж ❄ LEGEND разблокирован навсегда!"

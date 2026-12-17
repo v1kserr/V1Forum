@@ -83,7 +83,6 @@ class ProfileSettingsForm(forms.ModelForm):
             "bio",
             "github_url",
             "website_url",
-            "snow_enabled",
         )
         labels = {
             "username": "Юзернейм (@username)",
@@ -93,7 +92,6 @@ class ProfileSettingsForm(forms.ModelForm):
             "bio": "О себе (до 280 символов)",
             "github_url": "Профиль GitHub",
             "website_url": "Личный сайт / Блог",
-            "snow_enabled": "Включить фоновый зимний снег",
         }
         widgets = {
             "username": forms.TextInput(attrs={"maxlength": 24, "placeholder": "dev_user"}),
@@ -190,3 +188,33 @@ class RecommendationSettingsForm(forms.ModelForm):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.fields["preferred_tags"].queryset = Tag.objects.order_by("name")
+
+
+class AppearanceSettingsForm(forms.ModelForm):
+    class Meta:
+        model = User
+        fields = ("theme_choice", "layout_style", "snow_enabled")
+        labels = {
+            "theme_choice": "Цветовая тема",
+            "layout_style": "Стиль расположения блоков",
+            "snow_enabled": "Фоновый зимний снег",
+        }
+
+
+class PrivacySettingsForm(forms.ModelForm):
+    class Meta:
+        model = User
+        fields = (
+            "is_profile_private",
+            "hide_online_status",
+            "show_email_public",
+            "allow_mentions",
+            "allow_follows",
+        )
+        labels = {
+            "is_profile_private": "Закрытый профиль (скрыть мои посты и статистику от других)",
+            "hide_online_status": "Не показывать мой ник в списке «Сейчас в чате»",
+            "show_email_public": "Показывать мой Email на странице профиля",
+            "allow_mentions": "Получать уведомления об упоминаниях @username",
+            "allow_follows": "Разрешить пользователям подписываться на меня",
+        }

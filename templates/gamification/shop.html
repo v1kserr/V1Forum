@@ -1,27 +1,27 @@
 {% extends "base.html" %}
 
-{% block title %}Магазин Premium — v1forum{% endblock %}
+{% block title %}Магазин — v1forum{% endblock %}
 
 {% block content %}
 <div class="bento-grid">
   <section class="bento-card bento-card-alt span-12">
     <div class="row-between">
       <div>
-        <div class="card-kicker">SHOP // V1 PREMIUM</div>
-        <h1 class="card-title">Подписка Premium за монеты</h1>
+        <div class="card-kicker">SHOP // V1 STORE</div>
+        <h1 class="card-title">Магазин за монеты</h1>
       </div>
       {% if user.is_authenticated %}
         <span class="coin-pill">Ваш баланс: {{ user.coins }} ◈</span>
       {% endif %}
     </div>
     <p class="muted small">
-      Premium открывает уникальные бейджи, рамки профиля, кастомный статус и визуальное выделение ваших сообщений в чате и комментариях.
+      Тратьте монеты, заработанные в квестах, на Premium-статус, продвижение своих статей и эксклюзивные бейджи.
       {% if user.is_authenticated and user.is_admin_access %}
         <strong>У администраторов Premium активен бессрочно.</strong>
-        <a href="{% url 'accounts:settings' %}" class="mono">Настроить стиль →</a>
+        <a href="{% url 'accounts:settings' %}?tab=premium" class="mono">Настроить стиль →</a>
       {% elif user.is_authenticated and user.is_premium_active %}
-        <strong>Ваш статус активен до {{ user.premium_until|date:"d.m.Y H:i" }}.</strong>
-        <a href="{% url 'accounts:settings' %}" class="mono">Настроить стиль →</a>
+        <strong>Ваш Premium активен до {{ user.premium_until|date:"d.m.Y H:i" }}.</strong>
+        <a href="{% url 'accounts:settings' %}?tab=premium" class="mono">Настроить стиль →</a>
       {% endif %}
     </p>
   </section>
@@ -49,5 +49,59 @@
       {% endif %}
     </article>
   {% endfor %}
+
+  <!-- Promote Post Item -->
+  <article class="bento-card bento-card-alt span-6">
+    <div class="card-kicker">
+      <span>BOOST // 24 ЧАСА</span>
+      <span class="mod-badge">PROMO</span>
+    </div>
+    <h2 class="card-title">Поднятие статьи в рекомендациях</h2>
+    <p class="muted small">Закрепляет выбранную вашу статью в топе рекомендаций и ленты на 24 часа.</p>
+    <div class="stat-val">{{ promote_cost }} ◈</div>
+    {% if user.is_authenticated %}
+      {% if user_posts %}
+        <form method="post" action="{% url 'gamification:promote_post' %}">
+          {% csrf_token %}
+          <div class="form-field">
+            <label for="promote-post-select">Выберите статью</label>
+            <select name="post_id" id="promote-post-select">
+              {% for p in user_posts %}
+                <option value="{{ p.pk }}">{{ p.title|truncatechars:50 }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary w-full">Поднять на 24ч ({{ promote_cost }} ◈)</button>
+        </form>
+      {% else %}
+        <a href="{% url 'blog:create' %}" class="btn w-full">Сначала напишите статью</a>
+      {% endif %}
+    {% else %}
+      <a href="{% url 'accounts:login' %}" class="btn w-full">Войти для покупки</a>
+    {% endif %}
+  </article>
+
+  <!-- Exclusive Legend Badge -->
+  <article class="bento-card bento-card-alt span-6">
+    <div class="card-kicker">
+      <span>BADGE // НАВСЕГДА</span>
+      <span class="premium-badge">❄ LEGEND</span>
+    </div>
+    <h2 class="card-title">Эксклюзивный бейдж «❄ LEGEND»</h2>
+    <p class="muted small">Открывается навсегда и отображается рядом с вашим ником в статьях, комментариях и общем чате даже без активной подписки.</p>
+    <div class="stat-val">{{ legend_cost }} ◈</div>
+    {% if user.is_authenticated %}
+      {% if user.has_legend_badge %}
+        <button type="button" class="btn w-full" disabled>Уже разблокировано ✓</button>
+      {% else %}
+        <form method="post" action="{% url 'gamification:buy_legend' %}" data-confirm="Купить бейдж ❄ LEGEND за {{ legend_cost }} монет?">
+          {% csrf_token %}
+          <button type="submit" class="btn btn-primary w-full">Купить бейдж ({{ legend_cost }} ◈)</button>
+        </form>
+      {% endif %}
+    {% else %}
+      <a href="{% url 'accounts:login' %}" class="btn w-full">Войти для покупки</a>
+    {% endif %}
+  </article>
 </div>
 {% endblock %}

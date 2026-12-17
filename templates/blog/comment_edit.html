@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}Редактирование комментария — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card span-12">
+    <div class="card-kicker">COMMENT // EDIT</div>
+    <h1 class="card-title">Редактировать комментарий к «{{ comment.post.title }}»</h1>
+    <form method="post">
+      {% csrf_token %}
+      {% for field in form %}
+        <div class="form-field">
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {{ field.errors }}
+        </div>
+      {% endfor %}
+      <div class="row-gap">
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+        <a href="{% url 'blog:detail' comment.post.slug %}" class="btn">Отмена</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

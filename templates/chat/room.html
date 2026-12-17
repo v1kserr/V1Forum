@@ -14,6 +14,14 @@
       <span id="chat-ws-status" class="chat-status-dot">Подключение...</span>
     </div>
 
+    <div class="chat-online-bar">
+      <div class="row-gap">
+        <span class="mono fw-600">Сейчас в чате: <span id="chat-online-count">0</span></span>
+        <span id="chat-online-users" class="mono small muted">Загрузка...</span>
+      </div>
+      <span class="small muted">Можно упоминать участников через @username</span>
+    </div>
+
     <div
       id="chat-log"
       class="chat-log"
@@ -46,6 +54,8 @@
                 <span class="mono small muted">{{ msg.created_at|date:"H:i" }}</span>
                 {% if user.is_authenticated and user.is_moderator_or_admin or user.is_authenticated and user.pk == msg.author_id %}
                   <button type="button" class="btn btn-sm btn-danger" data-ws-delete-id="{{ msg.id }}" title="Удалить">×</button>
+                {% elif user.is_authenticated %}
+                  <button type="button" class="btn btn-sm" data-ws-report-id="{{ msg.id }}" title="Пожаловаться">⚑</button>
                 {% endif %}
               </div>
             </div>

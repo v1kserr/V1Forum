@@ -5,6 +5,7 @@ import secrets
 from django.conf import settings
 from django.db import models
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import strip_tags
 from django.utils.text import slugify
 
@@ -53,6 +54,7 @@ class Post(models.Model):
     tags = models.ManyToManyField(Tag, blank=True, related_name="posts")
     likes_count = models.PositiveIntegerField(default=0)
     views_count = models.PositiveIntegerField(default=0)
+    promoted_until = models.DateTimeField(null=True, blank=True, db_index=True)
     is_hidden = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -72,6 +74,10 @@ class Post(models.Model):
 
     def get_absolute_url(self) -> str:
         return reverse("blog:detail", kwargs={"slug": self.slug})
+
+    @property
+    def is_promoted(self) -> bool:
+        return bool(self.promoted_until and self.promoted_until > timezone.now())
 
     @property
     def seo_description(self) -> str:
@@ -131,8 +137,11 @@ class Comment(models.Model):
     )
     body_markdown = models.TextField(max_length=3000)
     body_html = models.TextField(editable=False, default="")
+    is_solution = models.BooleanField(default=False, db_index=True)
+    is_edited = models.BooleanField(default=False)
     is_hidden = models.BooleanField(default=False, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["created_at"]

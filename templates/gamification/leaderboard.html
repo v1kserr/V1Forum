@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+
+{% block title %}Таблица лидеров — v1forum{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="card-kicker">COMMUNITY // LEADERBOARD</div>
+    <h1 class="card-title">Рейтинг участников сообщества</h1>
+    <p class="muted small">Топ участников по накопленным монетам, длительности ежедневных серий и лайкам за статьи (приватные профили скрыты).</p>
+  </section>
+
+  <section class="bento-card span-4">
+    <div class="card-kicker">ТОП ПО МОНЕТАМ</div>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr><th>#</th><th>Участник</th><th>Баланс</th></tr>
+        </thead>
+        <tbody>
+          {% for u in top_coins %}
+            <tr>
+              <td class="mono small muted">{{ forloop.counter }}</td>
+              <td class="mono">
+                <a href="{% url 'accounts:profile' u.username %}">@{{ u.username }}</a>
+                {% if u.active_badge_label %}<span class="premium-badge">{{ u.active_badge_label }}</span>{% endif %}
+              </td>
+              <td class="mono fw-600">{{ u.coins }} ◈</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Пока пусто.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bento-card span-4">
+    <div class="card-kicker">ТОП ПО СЕРИЯМ</div>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr><th>#</th><th>Участник</th><th>Серия</th></tr>
+        </thead>
+        <tbody>
+          {% for u in top_streaks %}
+            <tr>
+              <td class="mono small muted">{{ forloop.counter }}</td>
+              <td class="mono"><a href="{% url 'accounts:profile' u.username %}">@{{ u.username }}</a></td>
+              <td class="mono fw-600">{{ u.streak_days }} дн.</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Пока пусто.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bento-card span-4">
+    <div class="card-kicker">ТОП АВТОРОВ</div>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr><th>#</th><th>Автор</th><th>Лайки</th></tr>
+        </thead>
+        <tbody>
+          {% for u in top_authors %}
+            <tr>
+              <td class="mono small muted">{{ forloop.counter }}</td>
+              <td class="mono"><a href="{% url 'accounts:profile' u.username %}">@{{ u.username }}</a></td>
+              <td class="mono fw-600">♥ {{ u.likes_received|default:0 }} ({{ u.posts_cnt }})</td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="3" class="muted small">Пока пусто.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

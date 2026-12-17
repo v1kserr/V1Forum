@@ -60,6 +60,10 @@
     <div data-editor-pane="editor">
       <form method="post" id="post-editor-form">
         {% csrf_token %}
+        <div class="hp-trap" aria-hidden="true">
+          <label for="id_website_hp">Website</label>
+          <input type="text" name="website_hp" id="id_website_hp" tabindex="-1" autocomplete="off">
+        </div>
         <div class="bento-grid mb-12">
           <div class="span-8">
             <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>

@@ -145,4 +145,45 @@
     });
     block.appendChild(btn);
   });
+
+  // Settings page tabs
+  const settingTabBtns = document.querySelectorAll("[data-settings-tab]");
+  const settingPanes = document.querySelectorAll("[data-settings-pane]");
+  if (settingTabBtns.length && settingPanes.length) {
+    function activateSettingsTab(target) {
+      settingTabBtns.forEach(function (b) {
+        b.classList.toggle("btn-primary", b.getAttribute("data-settings-tab") === target);
+      });
+      settingPanes.forEach(function (p) {
+        p.hidden = p.getAttribute("data-settings-pane") !== target;
+      });
+    }
+
+    settingTabBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const target = btn.getAttribute("data-settings-tab");
+        if (!target) return;
+        activateSettingsTab(target);
+        if (window.history && window.history.replaceState) {
+          window.history.replaceState(null, "", "?tab=" + encodeURIComponent(target));
+        }
+      });
+    });
+
+    // Support URL hash shortcuts like #recommendations
+    const rawHash = window.location.hash ? window.location.hash.replace("#", "") : "";
+    if (rawHash) {
+      const matchingBtn = document.querySelector('[data-settings-tab="' + rawHash + '"]');
+      if (matchingBtn) activateSettingsTab(rawHash);
+    }
+  }
+
+  // Inline report box toggles
+  document.querySelectorAll("[data-report-toggle]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      const targetId = btn.getAttribute("data-report-toggle");
+      const box = targetId ? document.getElementById(targetId) : null;
+      if (box) box.hidden = !box.hidden;
+    });
+  });
 })();

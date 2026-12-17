@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from apps.blog.models import Comment, Post, PostLike, Tag
+from apps.blog.models import Comment, Poll, PollOption, PollVote, Post, PostLike, Tag
 
 
 @admin.register(Tag)
@@ -23,3 +23,6 @@ class CommentAdmin(admin.ModelAdmin):
 
 
 admin.site.register(PostLike)
+admin.site.register(Poll)
+admin.site.register(PollOption)
+admin.site.register(PollVote)

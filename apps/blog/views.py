@@ -12,8 +12,9 @@ from django.views.decorators.http import require_POST
 
 from apps.accounts.models import UserFollow
 from apps.blog.forms import CommentForm, PostForm
-from apps.blog.models import Comment, Post, PostBookmark, PostLike, Tag, build_comment_tree
+from apps.blog.models import Comment, Poll, PollOption, PollVote, Post, PostBookmark, PostLike, Tag, build_comment_tree
 from apps.blog.recommendations import get_recommended_posts
+from apps.blog.search import filter_posts_by_query
 from apps.core.markdown_utils import ALLOWED_CODE_LANGUAGES
 from apps.core.ratelimit import check_rate_limit
 from apps.gamification.services import QuestEngine
@@ -44,14 +45,16 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
     if following_only:
         followed_ids = UserFollow.objects.filter(follower=request.user).values_list("following_id", flat=True)
         posts_qs = posts_qs.filter(author_id__in=followed_ids)
+
+    ranked_by_search = False
     if query:
-        posts_qs = posts_qs.filter(Q(title__icontains=query) | Q(body_markdown__icontains=query))
+        posts_qs, ranked_by_search = filter_posts_by_query(posts_qs, query)
 
     if sort == "recommended":
         posts_qs = get_recommended_posts(request.user, base_qs=posts_qs)
     elif sort == "top":
         posts_qs = posts_qs.order_by("-likes_count", "-created_at")
-    else:
+    elif not ranked_by_search:
         sort = "new"
         posts_qs = posts_qs.order_by("-created_at")
 
@@ -103,6 +106,33 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
         user_liked = PostLike.objects.filter(post=post, user=request.user).exists()
         user_bookmarked = PostBookmark.objects.filter(post=post, user=request.user).exists()
 
+    poll_data = None
+    poll = Poll.objects.filter(post=post).prefetch_related("options").first()
+    if poll:
+        options = list(poll.options.all())
+        total_votes = sum(o.votes_count for o in options)
+        user_vote_option_id = None
+        if request.user.is_authenticated:
+            vote_obj = PollVote.objects.filter(poll=poll, user=request.user).first()
+            if vote_obj:
+                user_vote_option_id = vote_obj.option_id
+        poll_rows = []
+        for opt in options:
+            pct = round((opt.votes_count / total_votes) * 100) if total_votes > 0 else 0
+            poll_rows.append(
+                {
+                    "option": opt,
+                    "percent": pct,
+                    "is_user_choice": opt.id == user_vote_option_id,
+                }
+            )
+        poll_data = {
+            "poll": poll,
+            "rows": poll_rows,
+            "total_votes": total_votes,
+            "has_voted": user_vote_option_id is not None,
+        }
+
     post_url = request.build_absolute_uri(post.get_absolute_url())
     json_ld_obj = {
         "@context": "https://schema.org",
@@ -143,6 +173,7 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
             "comment_form": CommentForm(),
             "user_liked": user_liked,
             "user_bookmarked": user_bookmarked,
+            "poll_data": poll_data,
             "json_ld": json_ld,
             "post_canonical_url": post_url,
         },
@@ -188,6 +219,7 @@ def post_create_view(request: HttpRequest) -> HttpResponse:
             post.author = request.user
             post.save()
             form.save_tags(post)
+            form.save_poll(post)
             rewarded = QuestEngine.record_event(request.user, "create_post")
             NotificationService.notify_mentions(
                 actor=request.user,
@@ -305,6 +337,40 @@ def post_bookmark_toggle_api(request: HttpRequest, slug: str) -> JsonResponse:
             bookmarked = True
 
     return JsonResponse({"bookmarked": bookmarked})
+
+
+@login_required
+@require_POST
+def poll_vote_view(request: HttpRequest, slug: str) -> HttpResponse:
+    allowed, _, retry_after = check_rate_limit("poll_vote", str(request.user.pk), limit=20, window_seconds=60)
+    if not allowed:
+        messages.error(request, f"Слишком частые запросы. Подождите {retry_after} сек.")
+        return redirect("blog:detail", slug=slug)
+
+    post = get_object_or_404(Post, slug=slug, is_hidden=False)
+    poll = get_object_or_404(Poll, post=post)
+    try:
+        option_id = int(request.POST.get("option_id", "0"))
+    except ValueError:
+        option_id = 0
+
+    with transaction.atomic():
+        locked_poll = Poll.objects.select_for_update().get(pk=poll.pk)
+        if PollVote.objects.filter(poll=locked_poll, user=request.user).exists():
+            messages.info(request, "Вы уже проголосовали в этом опросе.")
+            return redirect("blog:detail", slug=post.slug)
+
+        option = PollOption.objects.select_for_update().filter(pk=option_id, poll=locked_poll).first()
+        if not option:
+            messages.error(request, "Вариант ответа не найден.")
+            return redirect("blog:detail", slug=post.slug)
+
+        PollVote.objects.create(poll=locked_poll, option=option, user=request.user)
+        option.votes_count += 1
+        option.save(update_fields=["votes_count"])
+
+    messages.success(request, "Ваш голос учтён.")
+    return redirect("blog:detail", slug=post.slug)
 
 
 @login_required

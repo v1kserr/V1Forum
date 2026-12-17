@@ -9,15 +9,25 @@ from apps.chat.models import ChatMessage
 from apps.core.markdown_utils import ALLOWED_LANGUAGE_KEYS
 from apps.core.ratelimit import check_rate_limit
 
+VALID_ROOMS = {choice[0] for choice in ChatMessage.Room.choices}
+
 
 class GlobalChatConsumer(AsyncWebsocketConsumer):
-    GROUP_NAME = "global_chat"
     MAX_PAYLOAD_BYTES = 10000
     MAX_TEXT_LEN = 1500
     MAX_CODE_LEN = 4000
-    _ONLINE_CHANNELS: Dict[str, Dict[str, Any]] = {}
+    _ONLINE_BY_ROOM: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
     async def connect(self) -> None:
+        raw_room = self.scope.get("url_route", {}).get("kwargs", {}).get("room", "general")
+        room = "general" if raw_room == "global" else raw_room
+        if room not in VALID_ROOMS:
+            await self.close(code=4004)
+            return
+
+        self.room = room
+        self.group_name = f"chat_{room}"
+
         user = self.scope.get("user")
         entry: Dict[str, Any] = {"user_id": None, "username": None, "hidden": False}
         if user and user.is_authenticated:
@@ -31,15 +41,19 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
                 "hidden": state["hide_online"],
             }
 
-        self._ONLINE_CHANNELS[self.channel_name] = entry
-        await self.channel_layer.group_add(self.GROUP_NAME, self.channel_name)
+        self._ONLINE_BY_ROOM.setdefault(self.room, {})[self.channel_name] = entry
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept()
         await self._broadcast_presence()
 
     async def disconnect(self, close_code: int) -> None:
-        self._ONLINE_CHANNELS.pop(self.channel_name, None)
-        await self.channel_layer.group_discard(self.GROUP_NAME, self.channel_name)
-        await self._broadcast_presence()
+        room = getattr(self, "room", None)
+        group_name = getattr(self, "group_name", None)
+        if room and room in self._ONLINE_BY_ROOM:
+            self._ONLINE_BY_ROOM[room].pop(self.channel_name, None)
+        if group_name:
+            await self.channel_layer.group_discard(group_name, self.channel_name)
+            await self._broadcast_presence()
 
     async def receive(self, text_data: str | None = None, bytes_data: bytes | None = None) -> None:
         if not text_data or len(text_data.encode("utf-8")) > self.MAX_PAYLOAD_BYTES:
@@ -48,7 +62,7 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
 
         user = self.scope.get("user")
         if not user or not user.is_authenticated:
-            await self._send_error("Войдите в аккаунт, чтобы писать в общий чат.")
+            await self._send_error("Войдите в аккаунт, чтобы писать в чат.")
             return
 
         state = await self._get_user_state(user.pk)
@@ -98,9 +112,9 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
             await self._send_error(spam_err)
             return
 
-        serialized = await self._create_message(user.pk, raw_text, raw_code, code_lang)
+        serialized = await self._create_message(user.pk, self.room, raw_text, raw_code, code_lang)
         await self.channel_layer.group_send(
-            self.GROUP_NAME,
+            self.group_name,
             {
                 "type": "chat.message",
                 "message": serialized,
@@ -125,19 +139,20 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         )
 
     async def _broadcast_presence(self) -> None:
+        room_map = self._ONLINE_BY_ROOM.get(self.room, {})
         visible_names = sorted(
             {
                 info["username"]
-                for info in self._ONLINE_CHANNELS.values()
+                for info in room_map.values()
                 if info["username"] and not info["hidden"]
             }
         )
         unique_ids = {
             info["user_id"] if info["user_id"] else ch
-            for ch, info in self._ONLINE_CHANNELS.items()
+            for ch, info in room_map.items()
         }
         await self.channel_layer.group_send(
-            self.GROUP_NAME,
+            self.group_name,
             {
                 "type": "chat.presence",
                 "online_count": len(unique_ids),
@@ -154,10 +169,10 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         except (TypeError, ValueError):
             await self._send_error("Некорректный ID сообщения.")
             return
-        deleted = await self._soft_delete_message(user_id, msg_id)
+        deleted = await self._soft_delete_message(user_id, self.room, msg_id)
         if deleted:
             await self.channel_layer.group_send(
-                self.GROUP_NAME,
+                self.group_name,
                 {"type": "chat.delete", "message_id": msg_id},
             )
         else:
@@ -187,13 +202,14 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         return check_content_for_spam(user, text, context="chat")
 
     @database_sync_to_async
-    def _create_message(self, user_id: int, text: str, code_snippet: str, code_language: str) -> Dict[str, Any]:
+    def _create_message(self, user_id: int, room: str, text: str, code_snippet: str, code_language: str) -> Dict[str, Any]:
         from apps.accounts.models import User
         from apps.gamification.services import QuestEngine
         from apps.notifications.services import NotificationService
 
         user = User.objects.get(pk=user_id)
         msg = ChatMessage.objects.create(
+            room=room,
             author=user,
             text=text,
             code_snippet=code_snippet,
@@ -204,12 +220,13 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
             NotificationService.notify_mentions(
                 actor=user,
                 text=text,
-                url="/chat/",
-                context_label="в общем чате",
+                url=f"/chat/?room={room}",
+                context_label=f"в канале #{room}",
             )
         local_dt = timezone.localtime(msg.created_at)
         return {
             "id": msg.id,
+            "room": msg.room,
             "username": user.username,
             "avatar_url": user.effective_avatar_url,
             "role": user.role,
@@ -226,13 +243,13 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         }
 
     @database_sync_to_async
-    def _soft_delete_message(self, user_id: int, msg_id: int) -> bool:
+    def _soft_delete_message(self, user_id: int, room: str, msg_id: int) -> bool:
         from apps.accounts.models import User
 
         user = User.objects.filter(pk=user_id).first()
         if not user:
             return False
-        msg = ChatMessage.objects.filter(pk=msg_id, is_deleted=False).first()
+        msg = ChatMessage.objects.filter(pk=msg_id, room=room, is_deleted=False).first()
         if not msg:
             return False
         if msg.author_id != user.id and not user.is_moderator_or_admin:

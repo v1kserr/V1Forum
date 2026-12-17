@@ -135,17 +135,38 @@ certbot --nginx -d v1-forum.duckdns.org
 
 ## Масштабирование и резервное копирование
 
-### Подключение Redis (для WebSockets в продакшене)
+### Подключение PostgreSQL (с морфологическим поиском) и Redis
 
+1. Установите на сервере PostgreSQL и Redis:
 ```bash
-apt install -y redis-server
-./venv/bin/python -m pip install channels-redis
+apt install -y postgresql postgresql-contrib redis-server
+./venv/bin/python -m pip install "psycopg[binary]" channels-redis
 ```
-Добавьте в `/opt/v1forum/.env`:
+
+2. Создайте базу и пользователя в PostgreSQL:
+```bash
+sudo -u postgres psql -c "CREATE USER v1forum WITH PASSWORD 'STRONG_DB_PASSWORD';"
+sudo -u postgres psql -c "CREATE DATABASE v1forum OWNER v1forum;"
+```
+
+3. Добавьте в `/opt/v1forum/.env`:
 ```env
+POSTGRES_DB=v1forum
+POSTGRES_USER=v1forum
+POSTGRES_PASSWORD=STRONG_DB_PASSWORD
+POSTGRES_HOST=127.0.0.1
+POSTGRES_PORT=5432
 REDIS_URL=redis://127.0.0.1:6379/0
 ```
-И перезапустите `systemctl restart v1forum`.
+
+4. Примените миграции, создайте квесты и перезапустите сервис:
+```bash
+./venv/bin/python manage.py migrate
+./venv/bin/python manage.py seed_v1forum
+./venv/bin/python manage.py createsuperuser
+systemctl restart v1forum
+```
+*(При подключении PostgreSQL поиск в `/search/` и `/posts/?q=...` автоматически переключается на полнотекстовый `SearchVector` с русской морфологией, а при подключении `REDIS_URL` и кэш/rate-limiter, и WebSockets Channels автоматически работают через Redis.)*
 
 ### Ежедневный бэкап SQLite по cron
 

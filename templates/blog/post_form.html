@@ -60,6 +60,7 @@
     <div data-editor-pane="editor">
       <form method="post" id="post-editor-form">
         {% csrf_token %}
+        {{ form.non_field_errors }}
         <div class="hp-trap" aria-hidden="true">
           <label for="id_website_hp">Website</label>
           <input type="text" name="website_hp" id="id_website_hp" tabindex="-1" autocomplete="off">
@@ -114,6 +115,24 @@
             </div>
           </div>
         </div>
+
+        {% if not is_edit %}
+          <div class="bento-card bento-card-alt form-field">
+            <div class="card-kicker">ОПЦИОНАЛЬНО // ГОЛОСОВАНИЕ</div>
+            <div class="bento-grid">
+              <div class="span-6">
+                <label for="{{ form.poll_question.id_for_label }}">{{ form.poll_question.label }}</label>
+                {{ form.poll_question }}
+                {{ form.poll_question.errors }}
+              </div>
+              <div class="span-6">
+                <label for="{{ form.poll_options.id_for_label }}">{{ form.poll_options.label }}</label>
+                {{ form.poll_options }}
+                {{ form.poll_options.errors }}
+              </div>
+            </div>
+          </div>
+        {% endif %}
 
         <div class="row-between">
           <div class="row-gap mono small muted">

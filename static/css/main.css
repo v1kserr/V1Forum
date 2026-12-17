@@ -469,6 +469,112 @@ body[data-theme="light"] .solution-badge {
   border-radius: var(--radius-md);
 }
 
+/* Global Announcement Banner */
+.site-banner {
+  border-bottom: 1px solid var(--accent-ice);
+  background: var(--bg-card-alt);
+  padding: 9px 0;
+  font-size: 13.5px;
+  position: relative;
+  z-index: 30;
+}
+
+.site-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Chat Rooms Switcher */
+.chat-rooms-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Article Poll */
+.poll-box {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card-alt);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.poll-option-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  border-radius: var(--radius-md);
+}
+
+.poll-option-chosen {
+  border-color: var(--accent-ice);
+}
+
+/* Ctrl+K Command Search Palette */
+.cmdk-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 12, 14, 0.72);
+  z-index: 90;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 72px 16px 20px;
+}
+
+.cmdk-modal {
+  width: 100%;
+  max-width: 640px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cmdk-results {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cmdk-group-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.cmdk-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  border-radius: var(--radius-md);
+}
+
+.cmdk-item:hover {
+  border-color: var(--accent-ice);
+  background: var(--bg-hover);
+}
+
 .btn-sm {
   padding: 5px 11px;
   font-size: 12.5px;

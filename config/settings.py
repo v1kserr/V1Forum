@@ -123,13 +123,19 @@ else:
         }
     }
 
-# Channels layer: Redis when REDIS_URL is set, otherwise InMemory for local dev
-REDIS_URL = os.environ.get("REDIS_URL", "")
+# Channels layer & Cache: Redis when REDIS_URL is set, otherwise local memory for dev
+REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 if REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
             "CONFIG": {"hosts": [REDIS_URL]},
+        }
+    }
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
         }
     }
 else:
@@ -138,13 +144,12 @@ else:
             "BACKEND": "channels.layers.InMemoryChannelLayer",
         }
     }
-
-CACHES = {
-    "default": {
-        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "v1forum-ratelimit-cache",
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "v1forum-ratelimit-cache",
+        }
     }
-}
 
 # Password hashing: Argon2 primary
 PASSWORD_HASHERS = [

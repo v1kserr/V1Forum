@@ -1,5 +1,8 @@
+import os
+import shutil
 import sys
 from datetime import timedelta
+from pathlib import Path
 
 import django
 from asgiref.sync import async_to_sync
@@ -19,6 +22,7 @@ from apps.accounts.models import User
 from apps.accounts.oauth import is_google_oauth_configured
 from apps.blog.models import Comment, Post, Tag
 from apps.chat.models import ChatMessage
+from apps.core.models import SiteBanner
 from apps.core.ratelimit import check_rate_limit
 from apps.gamification.models import CoinTransaction, Quest, UserQuestProgress
 from apps.moderation.decorators import moderator_required
@@ -36,6 +40,65 @@ def _log_action(moderator: User, action: str, target_type: str, target_id: int, 
         target_id=target_id,
         details=details[:255],
     )
+
+
+def _collect_server_resources() -> dict:
+    base_dir = Path(settings.BASE_DIR)
+    disk = shutil.disk_usage(base_dir)
+    disk_total_gb = round(disk.total / (1024 ** 3), 1)
+    disk_used_gb = round(disk.used / (1024 ** 3), 1)
+    disk_free_gb = round(disk.free / (1024 ** 3), 1)
+    disk_pct = round((disk.used / max(1, disk.total)) * 100, 1)
+
+    ram_total_mb = 0
+    ram_used_mb = 0
+    ram_pct = 0.0
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        values = {}
+        for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                parts = v.strip().split()
+                if parts and parts[0].isdigit():
+                    values[k] = int(parts[0])
+        if "MemTotal" in values:
+            total_kb = values["MemTotal"]
+            avail_kb = values.get("MemAvailable", values.get("MemFree", 0))
+            used_kb = max(0, total_kb - avail_kb)
+            ram_total_mb = round(total_kb / 1024)
+            ram_used_mb = round(used_kb / 1024)
+            ram_pct = round((used_kb / max(1, total_kb)) * 100, 1)
+
+    try:
+        load_1, load_5, load_15 = os.getloadavg()
+        load_str = f"{load_1:.2f} / {load_5:.2f} / {load_15:.2f}"
+    except OSError:
+        load_str = "n/a"
+
+    db_path = Path(str(settings.DATABASES["default"].get("NAME", "")))
+    db_size_mb = round(db_path.stat().st_size / (1024 ** 2), 2) if db_path.is_file() else 0.0
+
+    media_dir = Path(settings.MEDIA_ROOT)
+    media_bytes = 0
+    if media_dir.is_dir():
+        for f in media_dir.rglob("*"):
+            if f.is_file():
+                media_bytes += f.stat().st_size
+    media_size_mb = round(media_bytes / (1024 ** 2), 2)
+
+    return {
+        "disk_total_gb": disk_total_gb,
+        "disk_used_gb": disk_used_gb,
+        "disk_free_gb": disk_free_gb,
+        "disk_percent": disk_pct,
+        "ram_total_mb": ram_total_mb,
+        "ram_used_mb": ram_used_mb,
+        "ram_percent": ram_pct,
+        "load_avg": load_str,
+        "db_size_mb": db_size_mb,
+        "media_size_mb": media_size_mb,
+    }
 
 
 def _build_monitoring_context() -> dict:
@@ -204,8 +267,10 @@ def _build_monitoring_context() -> dict:
                 "channel_backend": channel_backend,
                 "debug_mode": settings.DEBUG,
                 "google_oauth": is_google_oauth_configured(),
+                "redis_configured": bool(settings.REDIS_URL),
                 "server_time": timezone.localtime(now),
             },
+            "resources": _collect_server_resources(),
         },
         "daily_activity": daily_activity,
         "chart": chart,
@@ -228,6 +293,7 @@ def panel_dashboard_view(request: HttpRequest) -> HttpResponse:
     quests = Quest.objects.all().order_by("-is_active", "quest_type", "id")
     open_reports = Report.objects.filter(status=Report.Status.OPEN).select_related("reporter").order_by("-created_at")[:30]
     spam_rules = SpamRule.objects.all().order_by("-is_active", "phrase")
+    active_banner = SiteBanner.objects.filter(is_active=True).order_by("-updated_at").first()
     logs = ModerationLog.objects.select_related("moderator").order_by("-created_at")[:25]
 
     context = {
@@ -241,6 +307,7 @@ def panel_dashboard_view(request: HttpRequest) -> HttpResponse:
         "spam_form": SpamRuleForm(),
         "open_reports": open_reports,
         "spam_rules": spam_rules,
+        "active_banner": active_banner,
         "logs": logs,
         "roles": User.Role.choices,
     }
@@ -324,12 +391,14 @@ def resolve_report_view(request: HttpRequest, report_id: int) -> HttpResponse:
         elif report.target_type == Report.TargetType.COMMENT:
             Comment.objects.filter(pk=report.target_id).update(is_hidden=True)
         elif report.target_type == Report.TargetType.CHAT:
-            updated = ChatMessage.objects.filter(pk=report.target_id, is_deleted=False).update(is_deleted=True)
-            if updated:
+            msg_obj = ChatMessage.objects.filter(pk=report.target_id, is_deleted=False).first()
+            if msg_obj:
+                msg_obj.is_deleted = True
+                msg_obj.save(update_fields=["is_deleted"])
                 channel_layer = get_channel_layer()
                 if channel_layer:
                     async_to_sync(channel_layer.group_send)(
-                        "global_chat",
+                        f"chat_{msg_obj.room}",
                         {"type": "chat.delete", "message_id": report.target_id},
                     )
         report.status = Report.Status.RESOLVED
@@ -542,7 +611,7 @@ def delete_chat_message_view(request: HttpRequest, msg_id: int) -> HttpResponse:
         channel_layer = get_channel_layer()
         if channel_layer:
             async_to_sync(channel_layer.group_send)(
-                "global_chat",
+                f"chat_{msg.room}",
                 {"type": "chat.delete", "message_id": msg.pk},
             )
         _log_action(request.user, "delete_chat_msg", "chat_message", msg.pk, f"author={msg.author.username}")
@@ -597,4 +666,27 @@ def toggle_spam_rule_view(request: HttpRequest, rule_id: int) -> HttpResponse:
     rule.save(update_fields=["is_active"])
     _log_action(request.user, "toggle_spam_rule", "spam_rule", rule.pk, f"{rule.phrase} active={rule.is_active}")
     messages.success(request, f"Правило «{rule.phrase}» {'включено' if rule.is_active else 'отключено'}.")
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def manage_banner_view(request: HttpRequest) -> HttpResponse:
+    banner_action = request.POST.get("banner_action", "save").strip()
+    if banner_action == "disable":
+        SiteBanner.objects.filter(is_active=True).update(is_active=False)
+        _log_action(request.user, "disable_banner", "banner", 0, "disabled")
+        messages.info(request, "Системное объявление скрыто.")
+        return redirect("moderation:panel")
+
+    message = request.POST.get("message", "").strip()[:220]
+    url = request.POST.get("url", "").strip()[:200]
+    if not message:
+        messages.error(request, "Введите текст объявления.")
+        return redirect("moderation:panel")
+
+    SiteBanner.objects.filter(is_active=True).update(is_active=False)
+    banner = SiteBanner.objects.create(message=message, url=url, is_active=True)
+    _log_action(request.user, "enable_banner", "banner", banner.pk, message[:80])
+    messages.success(request, "Системное объявление опубликовано.")
     return redirect("moderation:panel")

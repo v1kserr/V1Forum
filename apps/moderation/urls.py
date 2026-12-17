@@ -20,4 +20,5 @@ urlpatterns = [
     path("quests/<int:quest_id>/toggle/", views.toggle_quest_view, name="toggle_quest"),
     path("spam-rules/create/", views.create_spam_rule_view, name="create_spam_rule"),
     path("spam-rules/<int:rule_id>/toggle/", views.toggle_spam_rule_view, name="toggle_spam_rule"),
+    path("banner/", views.manage_banner_view, name="manage_banner"),
 ]

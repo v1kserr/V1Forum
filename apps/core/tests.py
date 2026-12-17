@@ -13,8 +13,10 @@ from PIL import Image
 
 from apps.accounts.models import User, UserFollow
 from apps.accounts.oauth import resolve_or_create_google_user
-from apps.blog.models import Comment, Post, PostBookmark, Tag, build_comment_tree
+from apps.blog.models import Comment, Poll, PollOption, PollVote, Post, PostBookmark, Tag, build_comment_tree
+from apps.chat.models import ChatMessage
 from apps.core.markdown_utils import highlight_code_snippet, render_safe_markdown
+from apps.core.models import SiteBanner
 from apps.gamification.models import Quest
 from apps.moderation.models import Report, SpamRule
 from apps.notifications.models import Notification
@@ -599,6 +601,60 @@ class SecurityAndCoreTests(TestCase):
         self.assertTrue(my_post.is_promoted)
         self.assertEqual(self.client.get(reverse("gamification:leaderboard")).status_code, 200)
 
+    def test_article_polls_search_and_banner_monitoring(self) -> None:
+        # Create post with poll
+        self.client.force_login(self.admin)
+        resp = self.client.post(
+            reverse("blog:create"),
+            {
+                "title": "Выбор базы данных для продакшена",
+                "tags_input": "postgres, backend",
+                "body_markdown": "Сравниваем **PostgreSQL** и **SQLite** на нагрузке.",
+                "poll_question": "Что используете в проде?",
+                "poll_options": "PostgreSQL\nSQLite\nMySQL",
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        post = Post.objects.get(title="Выбор базы данных для продакшена")
+        poll = Poll.objects.get(post=post)
+        self.assertEqual(poll.options.count(), 3)
+
+        # User votes once; second vote is ignored
+        self.client.force_login(self.user)
+        opt = poll.options.first()
+        self.client.post(reverse("blog:poll_vote", args=[post.slug]), {"option_id": str(opt.pk)})
+        self.client.post(reverse("blog:poll_vote", args=[post.slug]), {"option_id": str(opt.pk)})
+        opt.refresh_from_db()
+        self.assertEqual(opt.votes_count, 1)
+        self.assertEqual(PollVote.objects.filter(poll=poll, user=self.user).count(), 1)
+
+        # Regular search & Ctrl+K JSON search API
+        search_page = self.client.get(reverse("core:search") + "?q=PostgreSQL")
+        self.assertEqual(search_page.status_code, 200)
+        self.assertContains(search_page, "Выбор базы данных для продакшена")
+
+        api_resp = self.client.get(reverse("core:search_api") + "?q=postgres")
+        self.assertEqual(api_resp.status_code, 200)
+        data = api_resp.json()
+        self.assertTrue(len(data["posts"]) >= 1)
+        self.assertTrue(len(data["tags"]) >= 1)
+
+        # Admin server resources + global banner
+        self.client.force_login(self.admin)
+        panel_resp = self.client.get(reverse("moderation:panel"))
+        self.assertEqual(panel_resp.status_code, 200)
+        self.assertIn("resources", panel_resp.context["metrics"])
+        self.assertGreater(panel_resp.context["metrics"]["resources"]["disk_total_gb"], 0)
+
+        self.client.post(
+            reverse("moderation:manage_banner"),
+            {"banner_action": "save", "message": "Плановое обновление в 03:00", "url": "/about/"},
+        )
+        home_with_banner = self.client.get(reverse("core:home"))
+        self.assertContains(home_with_banner, "Плановое обновление в 03:00")
+        self.client.post(reverse("moderation:manage_banner"), {"banner_action": "disable"})
+        self.assertFalse(SiteBanner.objects.filter(is_active=True).exists())
+
 
 class WebSocketChatTests(TransactionTestCase):
     def setUp(self) -> None:
@@ -613,6 +669,10 @@ class WebSocketChatTests(TransactionTestCase):
         client = Client()
         client.force_login(self.user)
         session_cookie = client.cookies["sessionid"].value
+
+        room_page = client.get(reverse("chat:room") + "?room=security")
+        self.assertEqual(room_page.status_code, 200)
+        self.assertContains(room_page, 'data-chat-room="security"')
 
         async def run_ws() -> None:
             communicator = WebsocketCommunicator(
@@ -645,5 +705,33 @@ class WebSocketChatTests(TransactionTestCase):
             self.assertEqual(response["data"]["text"], "Привет <script>alert(1)</script>")
             self.assertIn("codehilite", response["data"]["code_html"])
             await communicator.disconnect()
+
+            sec_comm = WebsocketCommunicator(
+                application,
+                "/ws/chat/security/",
+                headers=[
+                    (b"origin", b"http://testserver"),
+                    (b"cookie", f"sessionid={session_cookie}".encode("ascii")),
+                ],
+            )
+            sec_ok, _ = await sec_comm.connect()
+            self.assertTrue(sec_ok)
+            await sec_comm.receive_json_from()  # presence
+            await sec_comm.send_json_to({"action": "message", "text": "Security room msg"})
+            sec_msg = await sec_comm.receive_json_from()
+            self.assertEqual(sec_msg["data"]["room"], "security")
+            await sec_comm.disconnect()
+
+            # Invalid room rejected
+            bad_comm = WebsocketCommunicator(
+                application,
+                "/ws/chat/unknownroom/",
+                headers=[
+                    (b"origin", b"http://testserver"),
+                    (b"cookie", f"sessionid={session_cookie}".encode("ascii")),
+                ],
+            )
+            bad_ok, _ = await bad_comm.connect()
+            self.assertFalse(bad_ok)
 
         async_to_sync(run_ws)()

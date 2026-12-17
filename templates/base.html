@@ -70,6 +70,10 @@
       </nav>
 
       <div class="user-bar">
+        <button type="button" id="cmdk-open-btn" class="btn btn-sm" title="Быстрый поиск (Ctrl+K)">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span class="mono small">Ctrl+K</span>
+        </button>
         {% if user.is_authenticated %}
           <a href="{% url 'blog:create' %}" class="btn btn-sm btn-primary">+ Пост</a>
           <a href="{% url 'notifications:list' %}" class="nav-link" title="Уведомления">
@@ -100,6 +104,17 @@
     </div>
   </header>
 
+  {% if active_banner %}
+    <div class="site-banner">
+      <div class="container site-banner-inner">
+        <span><span class="premium-badge">INFO</span> {{ active_banner.message }}</span>
+        {% if active_banner.url %}
+          <a href="{{ active_banner.url }}" class="mono small">Подробнее →</a>
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
+
   <main class="site-main">
     <div class="container">
       {% if messages %}
@@ -128,6 +143,22 @@
       </div>
     </div>
   </footer>
+
+  <div id="cmdk-backdrop" class="cmdk-backdrop" hidden>
+    <div class="cmdk-modal" role="dialog" aria-modal="true" aria-label="Быстрый поиск">
+      <div class="row-between">
+        <span class="card-kicker">БЫСТРЫЙ ПОИСК // CTRL+K</span>
+        <button type="button" id="cmdk-close-btn" class="btn btn-sm">Esc</button>
+      </div>
+      <form method="get" action="{% url 'core:search' %}" class="row-gap">
+        <input type="text" name="q" id="cmdk-input" placeholder="Поиск статей, #тегов и @участников..." autocomplete="off">
+        <button type="submit" class="btn btn-primary btn-sm">Все результаты →</button>
+      </form>
+      <div id="cmdk-results" class="cmdk-results">
+        <div class="muted small">Начните вводить запрос или нажмите «Все результаты» для перехода на страницу поиска.</div>
+      </div>
+    </div>
+  </div>
 
   <script src="{% static 'js/app.js' %}?v={{ static_v }}"></script>
   <script src="{% static 'js/snow.js' %}?v={{ static_v }}"></script>

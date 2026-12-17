@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}{% if query %}Поиск: {{ query }}{% else %}Поиск{% endif %} — v1forum{% endblock %}
+{% block meta_robots %}noindex, follow{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="card-kicker">SEARCH // ARTICLES, TAGS, USERS</div>
+    <h1 class="card-title">Поиск по платформе</h1>
+    <form method="get" action="{% url 'core:search' %}" class="row-gap">
+      <input type="text" name="q" value="{{ query }}" placeholder="Найти статью, #тег или @пользователя...">
+      <button type="submit" class="btn btn-primary">Искать</button>
+    </form>
+  </section>
+
+  {% if query %}
+    <section class="bento-card span-8">
+      <div class="card-kicker">СТАТЬИ ({{ posts|length }})</div>
+      {% for post in posts %}
+        <article class="comment-card">
+          <div class="row-between small mono muted">
+            <a href="{% url 'accounts:profile' post.author.username %}">@{{ post.author.username }}</a>
+            <span>{{ post.created_at|date:"d.m.Y" }} · ♥ {{ post.likes_count }} · 💬 {{ post.comments_total }}</span>
+          </div>
+          <h2 class="card-title mt-6"><a href="{{ post.get_absolute_url }}">{{ post.title }}</a></h2>
+          <p class="muted small">{{ post.seo_description }}</p>
+        </article>
+      {% empty %}
+        <p class="muted small">Подходящих статей не найдено.</p>
+      {% endfor %}
+    </section>
+
+    <div class="span-4 bento-grid">
+      <section class="bento-card span-12">
+        <div class="card-kicker">ТЕГИ ({{ tags|length }})</div>
+        <div class="tag-list">
+          {% for tag in tags %}
+            <a href="{% url 'blog:list' %}?tag={{ tag.slug }}" class="tag-pill">#{{ tag.name }} ({{ tag.post_cnt }})</a>
+          {% empty %}
+            <span class="muted small">Теги не найдены.</span>
+          {% endfor %}
+        </div>
+      </section>
+
+      <section class="bento-card span-12">
+        <div class="card-kicker">УЧАСТНИКИ ({{ users|length }})</div>
+        {% for u in users %}
+          <div class="stat-cube">
+            <a href="{% url 'accounts:profile' u.username %}" class="fw-600">{{ u.display_name|default:u.username }}</a>
+            <div class="mono small muted">@{{ u.username }} · {{ u.coins }} ◈</div>
+          </div>
+        {% empty %}
+          <span class="muted small">Участники не найдены.</span>
+        {% endfor %}
+      </section>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -186,4 +186,144 @@
       if (box) box.hidden = !box.hidden;
     });
   });
+
+  // Ctrl+K / Cmd+K Quick Search Palette
+  const cmdkBackdrop = document.getElementById("cmdk-backdrop");
+  const cmdkOpenBtn = document.getElementById("cmdk-open-btn");
+  const cmdkCloseBtn = document.getElementById("cmdk-close-btn");
+  const cmdkInput = document.getElementById("cmdk-input");
+  const cmdkResults = document.getElementById("cmdk-results");
+  let cmdkTimer = null;
+
+  function openCmdk() {
+    if (!cmdkBackdrop) return;
+    cmdkBackdrop.hidden = false;
+    if (cmdkInput) {
+      cmdkInput.focus();
+      cmdkInput.select();
+    }
+  }
+
+  function closeCmdk() {
+    if (cmdkBackdrop) cmdkBackdrop.hidden = true;
+  }
+
+  function renderCmdkResults(data) {
+    if (!cmdkResults) return;
+    cmdkResults.innerHTML = "";
+    const posts = data.posts || [];
+    const tags = data.tags || [];
+    const users = data.users || [];
+
+    if (!posts.length && !tags.length && !users.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted small";
+      empty.textContent = data.query ? "Ничего не найдено." : "Введите запрос для поиска по статьям, тегам и участникам...";
+      cmdkResults.appendChild(empty);
+      return;
+    }
+
+    if (posts.length) {
+      const h = document.createElement("div");
+      h.className = "cmdk-group-title";
+      h.textContent = "Статьи";
+      cmdkResults.appendChild(h);
+      posts.forEach(function (p) {
+        const a = document.createElement("a");
+        a.href = p.url;
+        a.className = "cmdk-item";
+        const left = document.createElement("span");
+        left.textContent = p.title;
+        const right = document.createElement("span");
+        right.className = "mono small muted";
+        right.textContent = "@" + p.author;
+        a.appendChild(left);
+        a.appendChild(right);
+        cmdkResults.appendChild(a);
+      });
+    }
+
+    if (tags.length) {
+      const h = document.createElement("div");
+      h.className = "cmdk-group-title";
+      h.textContent = "Теги";
+      cmdkResults.appendChild(h);
+      tags.forEach(function (t) {
+        const a = document.createElement("a");
+        a.href = "/posts/?tag=" + encodeURIComponent(t.slug);
+        a.className = "cmdk-item";
+        const left = document.createElement("span");
+        left.className = "mono";
+        left.textContent = "#" + t.name;
+        const right = document.createElement("span");
+        right.className = "mono small muted";
+        right.textContent = String(t.count) + " ст.";
+        a.appendChild(left);
+        a.appendChild(right);
+        cmdkResults.appendChild(a);
+      });
+    }
+
+    if (users.length) {
+      const h = document.createElement("div");
+      h.className = "cmdk-group-title";
+      h.textContent = "Участники";
+      cmdkResults.appendChild(h);
+      users.forEach(function (u) {
+        const a = document.createElement("a");
+        a.href = "/accounts/u/" + encodeURIComponent(u.username) + "/";
+        a.className = "cmdk-item";
+        const left = document.createElement("span");
+        left.textContent = u.display_name + " (@" + u.username + ")";
+        const right = document.createElement("span");
+        right.className = "mono small muted";
+        right.textContent = u.badge || "Профиль →";
+        a.appendChild(left);
+        a.appendChild(right);
+        cmdkResults.appendChild(a);
+      });
+    }
+  }
+
+  if (cmdkOpenBtn) cmdkOpenBtn.addEventListener("click", openCmdk);
+  if (cmdkCloseBtn) cmdkCloseBtn.addEventListener("click", closeCmdk);
+  if (cmdkBackdrop) {
+    cmdkBackdrop.addEventListener("click", function (e) {
+      if (e.target === cmdkBackdrop) closeCmdk();
+    });
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (cmdkBackdrop && !cmdkBackdrop.hidden) closeCmdk();
+      else openCmdk();
+    } else if (e.key === "Escape" && cmdkBackdrop && !cmdkBackdrop.hidden) {
+      closeCmdk();
+    }
+  });
+
+  if (cmdkInput) {
+    cmdkInput.addEventListener("input", function () {
+      if (cmdkTimer) clearTimeout(cmdkTimer);
+      cmdkTimer = setTimeout(async function () {
+        const q = cmdkInput.value.trim();
+        if (!q) {
+          renderCmdkResults({ query: "", posts: [], tags: [], users: [] });
+          return;
+        }
+        try {
+          const resp = await fetch("/api/search/?q=" + encodeURIComponent(q), {
+            headers: { "Accept": "application/json" },
+            credentials: "same-origin",
+          });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          renderCmdkResults(data);
+        } catch (_err) {
+          // Ignore transient fetch errors
+        }
+      }, 200);
+    });
+  }
 })();

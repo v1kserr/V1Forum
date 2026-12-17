@@ -9,9 +9,17 @@
     <div class="row-between">
       <div>
         <div class="card-kicker">СООБЩЕСТВО // REALTIME</div>
-        <h1 class="card-title">Общий чат</h1>
+        <h1 class="card-title">Чат · {{ active_room_label }}</h1>
       </div>
       <span id="chat-ws-status" class="chat-status-dot">Подключение...</span>
+    </div>
+
+    <div class="chat-rooms-bar">
+      {% for room_key, room_label in rooms %}
+        <a href="{% url 'chat:room' %}?room={{ room_key }}" class="btn btn-sm {% if active_room == room_key %}btn-primary{% endif %}">
+          {{ room_label }}
+        </a>
+      {% endfor %}
     </div>
 
     <div class="chat-online-bar">
@@ -25,6 +33,7 @@
     <div
       id="chat-log"
       class="chat-log"
+      data-chat-room="{{ active_room }}"
       data-current-user="{% if user.is_authenticated %}{{ user.username }}{% endif %}"
       data-is-mod="{% if user.is_authenticated and user.is_moderator_or_admin %}1{% else %}0{% endif %}"
     >

@@ -123,15 +123,49 @@
   </section>
 
   <section class="bento-card span-4">
-    <div class="card-kicker">RUNTIME // CONFIG</div>
-    <h2 class="card-title">Состояние узла</h2>
+    <div class="card-kicker">RUNTIME // СЕРВЕР</div>
+    <h2 class="card-title">Состояние узла и ресурсы</h2>
     <div class="stat-cube mono small">
-      <div>Python: {{ metrics.system.python_version }}</div>
-      <div>Django: {{ metrics.system.django_version }}</div>
-      <div>DB Engine: {{ metrics.system.db_engine }}</div>
-      <div>Channels: {{ metrics.system.channel_backend }}</div>
-      <div>DEBUG: {% if metrics.system.debug_mode %}ON (DEV){% else %}OFF (PROD){% endif %}</div>
-      <div>Google OAuth: {% if metrics.system.google_oauth %}CONFIGURED{% else %}DISABLED{% endif %}</div>
+      <div>Python {{ metrics.system.python_version }} · Django {{ metrics.system.django_version }}</div>
+      <div>DB: {{ metrics.system.db_engine }} ({{ metrics.resources.db_size_mb }} MB)</div>
+      <div>Media: {{ metrics.resources.media_size_mb }} MB</div>
+      <div>Channels: {{ metrics.system.channel_backend }} · Redis: {% if metrics.system.redis_configured %}ON{% else %}OFF{% endif %}</div>
+      <div>DEBUG: {% if metrics.system.debug_mode %}ON (DEV){% else %}OFF (PROD){% endif %} · Google OAuth: {% if metrics.system.google_oauth %}ON{% else %}OFF{% endif %}</div>
+    </div>
+
+    <div class="stat-cube small">
+      <div class="row-between mono">
+        <span>Диск</span>
+        <span>{{ metrics.resources.disk_used_gb }} / {{ metrics.resources.disk_total_gb }} GB ({{ metrics.resources.disk_percent }}%)</span>
+      </div>
+      <progress class="quest-progress mt-6" value="{{ metrics.resources.disk_used_gb }}" max="{{ metrics.resources.disk_total_gb|default:1 }}"></progress>
+
+      <div class="row-between mono mt-12">
+        <span>RAM</span>
+        <span>{{ metrics.resources.ram_used_mb }} / {{ metrics.resources.ram_total_mb }} MB ({{ metrics.resources.ram_percent }}%)</span>
+      </div>
+      <progress class="quest-progress mt-6" value="{{ metrics.resources.ram_used_mb }}" max="{{ metrics.resources.ram_total_mb|default:1 }}"></progress>
+
+      <div class="mono muted mt-12">CPU Load (1/5/15m): {{ metrics.resources.load_avg }}</div>
+    </div>
+
+    <div class="stat-cube">
+      <div class="card-kicker mb-12">ГЛОБАЛЬНОЕ ОБЪЯВЛЕНИЕ</div>
+      <form method="post" action="{% url 'moderation:manage_banner' %}">
+        {% csrf_token %}
+        <div class="form-field">
+          <input type="text" name="message" maxlength="220" value="{% if active_banner %}{{ active_banner.message }}{% endif %}" placeholder="Текст баннера вверху сайта...">
+        </div>
+        <div class="form-field">
+          <input type="text" name="url" maxlength="200" value="{% if active_banner %}{{ active_banner.url }}{% endif %}" placeholder="Ссылка (/quests/ или https://...)">
+        </div>
+        <div class="row-gap">
+          <button type="submit" name="banner_action" value="save" class="btn btn-primary btn-sm">Показать баннер</button>
+          {% if active_banner %}
+            <button type="submit" name="banner_action" value="disable" class="btn btn-sm btn-danger">Скрыть</button>
+          {% endif %}
+        </div>
+      </form>
     </div>
   </section>
 

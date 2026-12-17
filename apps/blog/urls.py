@@ -14,6 +14,7 @@ urlpatterns = [
     path("<slug:slug>/delete/", views.post_delete_view, name="delete"),
     path("<slug:slug>/like/", views.post_like_toggle_api, name="like"),
     path("<slug:slug>/bookmark/", views.post_bookmark_toggle_api, name="bookmark"),
+    path("<slug:slug>/poll/vote/", views.poll_vote_view, name="poll_vote"),
     path("<slug:slug>/comment/", views.comment_create_view, name="comment"),
     path("<slug:slug>/comment/<int:comment_id>/solution/", views.comment_solution_view, name="comment_solution"),
 ]

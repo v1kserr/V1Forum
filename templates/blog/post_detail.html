@@ -45,6 +45,46 @@
       {{ post.body_html|safe }}
     </div>
 
+    {% if poll_data %}
+      <div class="poll-box mt-12">
+        <div class="card-kicker">
+          <span>ОПРОС В СТАТЬЕ</span>
+          <span>Всего голосов: {{ poll_data.total_votes }}</span>
+        </div>
+        <h2 class="card-title">{{ poll_data.poll.question }}</h2>
+
+        {% if user.is_authenticated and not poll_data.has_voted %}
+          <form method="post" action="{% url 'blog:poll_vote' post.slug %}" class="bento-grid">
+            {% csrf_token %}
+            {% for row in poll_data.rows %}
+              <div class="span-12 poll-option-row">
+                <label class="checkbox-row">
+                  <input type="radio" name="option_id" value="{{ row.option.pk }}" required>
+                  <span>{{ row.option.text }}</span>
+                </label>
+              </div>
+            {% endfor %}
+            <div class="span-12">
+              <button type="submit" class="btn btn-primary btn-sm">Проголосовать</button>
+            </div>
+          </form>
+        {% else %}
+          {% for row in poll_data.rows %}
+            <div class="poll-option-row {% if row.is_user_choice %}poll-option-chosen{% endif %}">
+              <div class="row-between small">
+                <span>{{ row.option.text }} {% if row.is_user_choice %}<strong>(ваш выбор)</strong>{% endif %}</span>
+                <span class="mono">{{ row.percent }}% ({{ row.option.votes_count }})</span>
+              </div>
+              <progress class="quest-progress" value="{{ row.option.votes_count }}" max="{{ poll_data.total_votes|default:1 }}"></progress>
+            </div>
+          {% endfor %}
+          {% if not user.is_authenticated %}
+            <div class="muted small"><a href="{% url 'accounts:login' %}" class="mono">Войдите</a>, чтобы проголосовать.</div>
+          {% endif %}
+        {% endif %}
+      </div>
+    {% endif %}
+
     <div class="row-between mt-12">
       <div class="row-gap">
         {% if user.is_authenticated %}

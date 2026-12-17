@@ -4,7 +4,7 @@ from typing import List
 
 from django import forms
 
-from apps.blog.models import Comment, Post, Tag, to_ascii_slug
+from apps.blog.models import Comment, Poll, PollOption, Post, Tag, to_ascii_slug
 
 TAG_PATTERN = re.compile(r"^[a-zA-Z0-9а-яА-ЯёЁ_+\-#.]{2,24}$")
 
@@ -15,6 +15,23 @@ class PostForm(forms.ModelForm):
         max_length=140,
         label="Теги (через запятую, до 5)",
         widget=forms.TextInput(attrs={"placeholder": "python, django, security"}),
+    )
+    poll_question = forms.CharField(
+        required=False,
+        max_length=160,
+        label="Вопрос опроса (необязательно)",
+        widget=forms.TextInput(attrs={"placeholder": "Например: Какую БД вы используете в проде?"}),
+    )
+    poll_options = forms.CharField(
+        required=False,
+        label="Варианты ответа (по 1 на строке, от 2 до 6)",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 4,
+                "maxlength": 700,
+                "placeholder": "PostgreSQL\nSQLite\nMySQL\nДругое",
+            }
+        ),
     )
 
     class Meta:
@@ -68,6 +85,21 @@ class PostForm(forms.ModelForm):
             raise forms.ValidationError("Можно указать не более 5 тегов.")
         return tags
 
+    def clean(self):
+        cleaned = super().clean()
+        q = (cleaned.get("poll_question") or "").strip()
+        raw_opts = (cleaned.get("poll_options") or "").strip()
+        opts = [line.strip()[:100] for line in raw_opts.splitlines() if line.strip()]
+        if q and len(opts) < 2:
+            raise forms.ValidationError("Для опроса нужно минимум 2 варианта ответа (по одному на строке).")
+        if opts and not q:
+            raise forms.ValidationError("Укажите вопрос для опроса.")
+        if len(opts) > 6:
+            raise forms.ValidationError("В опросе может быть не более 6 вариантов ответа.")
+        cleaned["poll_question"] = q
+        cleaned["parsed_poll_options"] = opts
+        return cleaned
+
     def save_tags(self, post: Post) -> None:
         tag_names = self.cleaned_data.get("tags_input", [])
         tag_objs = []
@@ -76,6 +108,16 @@ class PostForm(forms.ModelForm):
             tag_obj, _ = Tag.objects.get_or_create(slug=slug, defaults={"name": name})
             tag_objs.append(tag_obj)
         post.tags.set(tag_objs)
+
+    def save_poll(self, post: Post) -> None:
+        q = self.cleaned_data.get("poll_question")
+        opts = self.cleaned_data.get("parsed_poll_options") or []
+        if not q or len(opts) < 2:
+            return
+        if Poll.objects.filter(post=post).exists():
+            return
+        poll = Poll.objects.create(post=post, question=q)
+        PollOption.objects.bulk_create([PollOption(poll=poll, text=opt) for opt in opts])
 
 
 class CommentForm(forms.ModelForm):

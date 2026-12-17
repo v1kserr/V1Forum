@@ -9,9 +9,10 @@ from django.views.decorators.http import require_POST
 from apps.accounts.models import User
 from apps.blog.models import Comment, Post, Tag
 from apps.blog.recommendations import get_recommended_posts
+from apps.blog.search import filter_posts_by_query
 from apps.chat.models import ChatMessage
 from apps.core.markdown_utils import render_safe_markdown
-from apps.core.ratelimit import check_rate_limit
+from apps.core.ratelimit import check_rate_limit, get_client_ip
 from apps.gamification.models import Quest
 
 
@@ -30,7 +31,9 @@ def home_view(request: HttpRequest) -> HttpResponse:
     )
     active_quests = Quest.objects.filter(is_active=True).order_by("quest_type", "id")[:4]
     recent_chat = list(
-        ChatMessage.objects.filter(is_deleted=False).select_related("author").order_by("-created_at")[:5]
+        ChatMessage.objects.filter(room=ChatMessage.Room.GENERAL, is_deleted=False)
+        .select_related("author")
+        .order_by("-created_at")[:5]
     )
     recent_chat.reverse()
 
@@ -62,6 +65,96 @@ def home_view(request: HttpRequest) -> HttpResponse:
 
 def about_view(request: HttpRequest) -> HttpResponse:
     return render(request, "core/about.html")
+
+
+def _run_global_search(query: str, post_limit: int = 20):
+    posts = []
+    tags = []
+    users = []
+    clean_q = query.strip()[:100]
+    if clean_q:
+        base_posts = (
+            Post.objects.filter(is_hidden=False)
+            .select_related("author")
+            .prefetch_related("tags")
+            .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False), distinct=True))
+        )
+        matched_posts, ranked = filter_posts_by_query(base_posts, clean_q)
+        if not ranked:
+            matched_posts = matched_posts.order_by("-likes_count", "-created_at")
+        posts = list(matched_posts[:post_limit])
+
+        tag_q = clean_q.lstrip("#")
+        if tag_q:
+            tags = list(
+                Tag.objects.annotate(post_cnt=Count("posts", filter=Q(posts__is_hidden=False)))
+                .filter(post_cnt__gt=0, name__icontains=tag_q)
+                .order_by("-post_cnt", "name")[:10]
+            )
+
+        user_q = clean_q.lstrip("@")
+        if user_q:
+            users = list(
+                User.objects.filter(is_banned=False, is_profile_private=False)
+                .filter(Q(username__icontains=user_q) | Q(display_name__icontains=user_q))
+                .order_by("-coins", "username")[:10]
+            )
+    return clean_q, posts, tags, users
+
+
+def search_view(request: HttpRequest) -> HttpResponse:
+    raw_q = request.GET.get("q", "")
+    clean_q, posts, tags, users = _run_global_search(raw_q, post_limit=24)
+    return render(
+        request,
+        "core/search.html",
+        {
+            "query": clean_q,
+            "posts": posts,
+            "tags": tags,
+            "users": users,
+        },
+    )
+
+
+def search_api(request: HttpRequest) -> JsonResponse:
+    ip = get_client_ip(request)
+    allowed, _, retry_after = check_rate_limit("search_api", ip, limit=60, window_seconds=60)
+    if not allowed:
+        return JsonResponse({"error": f"Rate limit exceeded ({retry_after}s)."}, status=429)
+
+    raw_q = request.GET.get("q", "")
+    clean_q, posts, tags, users = _run_global_search(raw_q, post_limit=6)
+    return JsonResponse(
+        {
+            "query": clean_q,
+            "posts": [
+                {
+                    "title": p.title,
+                    "url": p.get_absolute_url(),
+                    "author": p.author.username,
+                    "likes": p.likes_count,
+                }
+                for p in posts
+            ],
+            "tags": [
+                {
+                    "name": t.name,
+                    "slug": t.slug,
+                    "count": t.post_cnt,
+                }
+                for t in tags[:6]
+            ],
+            "users": [
+                {
+                    "username": u.username,
+                    "display_name": u.display_name or u.username,
+                    "badge": u.active_badge_label,
+                }
+                for u in users[:6]
+            ],
+        }
+    )
 
 
 @login_required

@@ -16,14 +16,18 @@ _STATIC_VERSION = _compute_static_version()
 
 
 def site_context(request: HttpRequest) -> Dict[str, Any]:
-    """Provides global UI, SEO canonical, static cache-buster, and CSP nonce context."""
+    """Provides global UI, active banner, SEO canonical, static cache-buster, and CSP nonce context."""
     if request.path.startswith("/admin/"):
         return {}
+    from apps.core.models import SiteBanner
+
+    active_banner = SiteBanner.objects.filter(is_active=True).order_by("-updated_at").first()
     context: Dict[str, Any] = {
         "site_name": "v1forum",
         "csp_nonce": getattr(request, "csp_nonce", ""),
         "canonical_url": request.build_absolute_uri(request.path),
         "static_v": _STATIC_VERSION,
+        "active_banner": active_banner,
     }
     if request.user.is_authenticated:
         from apps.notifications.models import Notification

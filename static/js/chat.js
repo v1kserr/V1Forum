@@ -13,6 +13,7 @@
 
   const currentUser = chatLog.getAttribute("data-current-user") || "";
   const isMod = chatLog.getAttribute("data-is-mod") === "1";
+  const activeRoom = chatLog.getAttribute("data-chat-room") || "general";
 
   if (toggleCodeBtn && codePanel) {
     toggleCodeBtn.addEventListener("click", function () {
@@ -199,7 +200,7 @@
   });
 
   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = proto + "//" + window.location.host + "/ws/chat/global/";
+  const wsUrl = proto + "//" + window.location.host + "/ws/chat/" + encodeURIComponent(activeRoom) + "/";
   let socket = null;
 
   function connect() {

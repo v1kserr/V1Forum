@@ -5,6 +5,18 @@ from apps.core.markdown_utils import ALLOWED_LANGUAGE_KEYS, highlight_code_snipp
 
 
 class ChatMessage(models.Model):
+    class Room(models.TextChoices):
+        GENERAL = "general", "#общий"
+        BACKEND = "backend", "#backend"
+        SECURITY = "security", "#security"
+        HELP = "help", "#помощь"
+
+    room = models.CharField(
+        max_length=16,
+        choices=Room.choices,
+        default=Room.GENERAL,
+        db_index=True,
+    )
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -30,4 +42,4 @@ class ChatMessage(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
-        return f"[{self.created_at:%H:%M}] {self.author}: {self.text[:40]}"
+        return f"[{self.room} {self.created_at:%H:%M}] {self.author}: {self.text[:40]}"

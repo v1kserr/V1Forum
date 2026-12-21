@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import json
 
 from django.contrib import messages
@@ -8,9 +9,10 @@ from django.db import transaction
 from django.db.models import Count, F, Q
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from apps.accounts.models import UserFollow
+from apps.accounts.models import User, UserFollow
 from apps.blog.forms import CommentForm, PostForm
 from apps.blog.models import Comment, Poll, PollOption, PollVote, Post, PostBookmark, PostLike, Tag, build_comment_tree
 from apps.blog.recommendations import get_recommended_posts
@@ -24,9 +26,14 @@ from apps.notifications.services import NotificationService
 
 
 def post_list_view(request: HttpRequest) -> HttpResponse:
+    tab = request.GET.get("tab", "all").strip().lower()
     tag_slug = request.GET.get("tag", "").strip()
+    author_filter = request.GET.get("author", "").strip().lstrip("@")[:24]
+    period = request.GET.get("period", "").strip().lower()
+    date_from_raw = request.GET.get("date_from", "").strip()
+    date_to_raw = request.GET.get("date_to", "").strip()
     query = request.GET.get("q", "").strip()[:100]
-    sort = request.GET.get("sort", "new").strip()
+    sort = request.GET.get("sort", "new").strip().lower()
     bookmarked_only = request.GET.get("bookmarked", "") == "1" and request.user.is_authenticated
     following_only = request.GET.get("following", "") == "1" and request.user.is_authenticated
 
@@ -36,10 +43,45 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
         .prefetch_related("tags")
         .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False), distinct=True))
     )
+
+    valid_article_types = {c[0] for c in Post.ArticleType.choices}
+    if tab == "creator":
+        posts_qs = posts_qs.filter(is_from_creator=True)
+    elif tab in valid_article_types:
+        posts_qs = posts_qs.filter(article_type=tab)
+    else:
+        tab = "all"
+
     active_tag = None
     if tag_slug:
         active_tag = get_object_or_404(Tag, slug=tag_slug)
         posts_qs = posts_qs.filter(tags=active_tag)
+    if author_filter:
+        posts_qs = posts_qs.filter(author__username__iexact=author_filter)
+
+    now = timezone.now()
+    if period == "today":
+        posts_qs = posts_qs.filter(created_at__date=timezone.localdate())
+    elif period == "7d":
+        posts_qs = posts_qs.filter(created_at__gte=now - timedelta(days=7))
+    elif period == "30d":
+        posts_qs = posts_qs.filter(created_at__gte=now - timedelta(days=30))
+    else:
+        period = ""
+
+    if date_from_raw:
+        try:
+            d_from = date.fromisoformat(date_from_raw)
+            posts_qs = posts_qs.filter(created_at__date__gte=d_from)
+        except ValueError:
+            date_from_raw = ""
+    if date_to_raw:
+        try:
+            d_to = date.fromisoformat(date_to_raw)
+            posts_qs = posts_qs.filter(created_at__date__lte=d_to)
+        except ValueError:
+            date_to_raw = ""
+
     if bookmarked_only:
         posts_qs = posts_qs.filter(bookmarks__user=request.user)
     if following_only:
@@ -52,11 +94,14 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
 
     if sort == "recommended":
         posts_qs = get_recommended_posts(request.user, base_qs=posts_qs)
-    elif sort == "top":
-        posts_qs = posts_qs.order_by("-likes_count", "-created_at")
+    elif sort in ("top", "popular"):
+        sort = "popular"
+        posts_qs = posts_qs.order_by("-is_pinned", "-likes_count", "-views_count", "-created_at")
+    elif sort == "old":
+        posts_qs = posts_qs.order_by("-is_pinned", "created_at")
     elif not ranked_by_search:
         sort = "new"
-        posts_qs = posts_qs.order_by("-created_at")
+        posts_qs = posts_qs.order_by("-is_pinned", "-created_at")
 
     paginator = Paginator(posts_qs, 12)
     page_obj = paginator.get_page(request.GET.get("page"))
@@ -65,6 +110,11 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
         .filter(post_cnt__gt=0)
         .order_by("-post_cnt", "name")[:15]
     )
+    active_authors = (
+        User.objects.filter(is_banned=False, is_profile_private=False, posts__is_hidden=False)
+        .distinct()
+        .order_by("username")[:30]
+    )
 
     return render(
         request,
@@ -72,12 +122,19 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
         {
             "page_obj": page_obj,
             "popular_tags": popular_tags,
+            "active_authors": active_authors,
+            "article_tabs": [("all", "Все"), ("creator", "От создателя")] + list(Post.ArticleType.choices),
+            "tab": tab,
             "active_tag": active_tag,
+            "author_filter": author_filter,
+            "period": period,
+            "date_from": date_from_raw,
+            "date_to": date_to_raw,
             "query": query,
             "sort": sort,
             "bookmarked_only": bookmarked_only,
             "following_only": following_only,
-            "noindex": bool(query or bookmarked_only or following_only),
+            "noindex": bool(query or bookmarked_only or following_only or author_filter or date_from_raw or date_to_raw),
         },
     )
 

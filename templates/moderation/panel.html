@@ -387,14 +387,28 @@
             <tr>
               <td>
                 <a href="{{ p.get_absolute_url }}">{{ p.title|truncatechars:42 }}</a>
-                <div class="mono small muted">@{{ p.author.username }}</div>
+                <div class="mono small muted">@{{ p.author.username }} · {{ p.get_article_type_display }}</div>
+                <div class="row-gap mt-6">
+                  {% if p.is_pinned %}<span class="mod-badge badge-pinned">ЗАКРЕПЛЕНО</span>{% endif %}
+                  {% if p.is_from_creator %}<span class="mod-badge badge-creator">ОТ СОЗДАТЕЛЯ</span>{% endif %}
+                </div>
               </td>
               <td class="mono small">{% if p.is_hidden %}Скрыта{% else %}Видна{% endif %}</td>
               <td>
-                <form method="post" action="{% url 'moderation:toggle_post' p.pk %}">
-                  {% csrf_token %}
-                  <button type="submit" class="btn btn-sm">{% if p.is_hidden %}Показать{% else %}Скрыть{% endif %}</button>
-                </form>
+                <div class="row-gap">
+                  <form method="post" action="{% url 'moderation:toggle_post' p.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm">{% if p.is_hidden %}Показать{% else %}Скрыть{% endif %}</button>
+                  </form>
+                  <form method="post" action="{% url 'moderation:toggle_post_pin' p.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm {% if p.is_pinned %}btn-primary{% endif %}">{% if p.is_pinned %}Открепить{% else %}Закрепить{% endif %}</button>
+                  </form>
+                  <form method="post" action="{% url 'moderation:toggle_post_creator' p.pk %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-sm {% if p.is_from_creator %}btn-primary{% endif %}">{% if p.is_from_creator %}Убрать «От создателя»{% else %}От создателя{% endif %}</button>
+                  </form>
+                </div>
               </td>
             </tr>
           {% endfor %}
@@ -487,6 +501,97 @@
                 </form>
               </td>
             </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Static Site Pages Editor -->
+  <section class="bento-card span-12">
+    <div class="card-kicker">CMS // STATIC PAGES</div>
+    <h2 class="card-title">Редактирование страниц сайта</h2>
+    <div class="bento-grid">
+      <div class="bento-card bento-card-alt span-6">
+        <div class="card-kicker">PAGE // HOME (/)</div>
+        <h3 class="card-title">Главная страница</h3>
+        <form method="post" action="{% url 'moderation:edit_site_page' 'home' %}">
+          {% csrf_token %}
+          {% for field in home_page_form %}
+            <div class="form-field">
+              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {{ field.errors }}
+            </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm">Сохранить Главную</button>
+        </form>
+      </div>
+
+      <div class="bento-card bento-card-alt span-6">
+        <div class="card-kicker">PAGE // ABOUT (/about/)</div>
+        <h3 class="card-title">Страница «О нас»</h3>
+        <form method="post" action="{% url 'moderation:edit_site_page' 'about' %}">
+          {% csrf_token %}
+          {% for field in about_page_form %}
+            <div class="form-field">
+              <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+              {{ field }}
+              {{ field.errors }}
+            </div>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary btn-sm">Сохранить «О нас»</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- Login Audit Log -->
+  <section class="bento-card span-12">
+    <div class="row-between mb-12">
+      <div>
+        <div class="card-kicker">SECURITY // LOGIN AUDIT LOG</div>
+        <h2 class="card-title">Журнал входов</h2>
+      </div>
+      <div class="row-gap">
+        <a href="{% url 'moderation:panel' %}" class="btn btn-sm {% if not audit_status %}btn-primary{% endif %}">Все</a>
+        {% for val, label in audit_statuses %}
+          <a href="{% url 'moderation:panel' %}?audit_status={{ val }}" class="btn btn-sm {% if audit_status == val %}btn-primary{% endif %}">{{ label }}</a>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Дата и время</th>
+            <th>Пользователь</th>
+            <th>Метод</th>
+            <th>Статус</th>
+            <th>IP-адрес</th>
+            <th>Устройство / Причина</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in login_audits %}
+            <tr>
+              <td class="mono small muted">{{ a.created_at|date:"d.m.Y H:i:s" }}</td>
+              <td class="mono small">
+                {% if a.user %}
+                  <a href="{% url 'accounts:profile' a.user.username %}">@{{ a.user.username }}</a>
+                {% else %}
+                  {{ a.username_attempted|default:"—" }}
+                {% endif %}
+              </td>
+              <td class="mono small">{{ a.get_method_display }}</td>
+              <td class="mono small">{{ a.get_status_display }}</td>
+              <td class="mono small">{{ a.ip_address|default:"—" }}</td>
+              <td class="small muted">
+                {% if a.reason %}<strong>{{ a.reason }}</strong> · {% endif %}{{ a.user_agent|truncatechars:70|default:"—" }}
+              </td>
+            </tr>
+          {% empty %}
+            <tr><td colspan="6" class="muted small">Записи в журнале входов отсутствуют.</td></tr>
           {% endfor %}
         </tbody>
       </table>

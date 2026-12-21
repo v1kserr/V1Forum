@@ -5,13 +5,20 @@
 {% block content %}
 <div class="bento-grid">
   <section class="bento-card bento-card-alt span-12">
-    <div class="card-kicker">MANIFESTO // WINTER CONCRETE</div>
-    <h1 class="hero-title">О платформе v1forum</h1>
-    <p class="muted">
-      v1forum — утилитарное IT-сообщество с холодным минималистичным интерфейсом, построенное без визуального шума:
-      без кислотных градиентов, теней и «мыльных» эффектов. Только текст, код, структурные блоки и безопасность по умолчанию.
-    </p>
+    <div class="card-kicker">{{ about_page.hero_kicker|default:"MANIFESTO // WINTER CONCRETE" }}</div>
+    <h1 class="hero-title">{{ about_page.hero_title }}</h1>
+    <p class="muted">{{ about_page.hero_subtitle }}</p>
   </section>
+
+  {% if about_page.extra_html %}
+    <section class="bento-card span-12">
+      <div class="card-kicker">МАНИФЕСТ И ПЛАТФОРМА</div>
+      {% if about_page.extra_title %}
+        <h2 class="card-title">{{ about_page.extra_title }}</h2>
+      {% endif %}
+      <div class="markdown-body">{{ about_page.extra_html|safe }}</div>
+    </section>
+  {% endif %}
 
   <section class="bento-card span-6">
     <div class="card-kicker">01 // ВОЗМОЖНОСТИ</div>
@@ -38,20 +45,24 @@
   <section class="bento-card span-12">
     <div class="card-kicker">03 // ПРАВИЛА СООБЩЕСТВА</div>
     <h2 class="card-title">Кодекс участников</h2>
-    <div class="bento-grid">
-      <div class="stat-cube span-4">
-        <div class="mono fw-600">01. Аргументы вместо шума</div>
-        <div class="muted small mt-6">Критикуйте архитектурные решения и код, не переходя на личности.</div>
+    {% if about_page.rules_html %}
+      <div class="markdown-body">{{ about_page.rules_html|safe }}</div>
+    {% else %}
+      <div class="bento-grid">
+        <div class="stat-cube span-4">
+          <div class="mono fw-600">01. Аргументы вместо шума</div>
+          <div class="muted small mt-6">Критикуйте архитектурные решения и код, не переходя на личности.</div>
+        </div>
+        <div class="stat-cube span-4">
+          <div class="mono fw-600">02. Ответственная безопасность</div>
+          <div class="muted small mt-6">Запрещены спам, фишинг, доксинг и публикация вредоносного ПО для атак.</div>
+        </div>
+        <div class="stat-cube span-4">
+          <div class="mono fw-600">03. Культура оформления</div>
+          <div class="muted small mt-6">Форматируйте листинги в Markdown или через языковой селектор в терминале чата.</div>
+        </div>
       </div>
-      <div class="stat-cube span-4">
-        <div class="mono fw-600">02. Ответственная безопасность</div>
-        <div class="muted small mt-6">Запрещены спам, фишинг, доксинг и публикация вредоносного ПО для атак.</div>
-      </div>
-      <div class="stat-cube span-4">
-        <div class="mono fw-600">03. Культура оформления</div>
-        <div class="muted small mt-6">Форматируйте листинги в Markdown или через языковой селектор в терминале чата.</div>
-      </div>
-    </div>
+    {% endif %}
   </section>
 </div>
 {% endblock %}

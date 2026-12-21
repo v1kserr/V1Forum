@@ -18,15 +18,15 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from apps.accounts.models import User
+from apps.accounts.models import LoginAuditLog, User
 from apps.accounts.oauth import is_google_oauth_configured
 from apps.blog.models import Comment, Post, Tag
 from apps.chat.models import ChatMessage
-from apps.core.models import SiteBanner
+from apps.core.models import SiteBanner, SitePage
 from apps.core.ratelimit import check_rate_limit
 from apps.gamification.models import CoinTransaction, Quest, UserQuestProgress
 from apps.moderation.decorators import moderator_required
-from apps.moderation.forms import QuestManageForm, SpamRuleForm
+from apps.moderation.forms import QuestManageForm, SitePageForm, SpamRuleForm
 from apps.moderation.models import ModerationLog, Report, SpamRule
 from apps.notifications.models import Notification
 from apps.notifications.services import NotificationService
@@ -282,12 +282,13 @@ def _build_monitoring_context() -> dict:
 @moderator_required
 def panel_dashboard_view(request: HttpRequest) -> HttpResponse:
     user_query = request.GET.get("uq", "").strip()[:40]
+    audit_status = request.GET.get("audit_status", "").strip()
     users_qs = User.objects.all().order_by("-date_joined")
     if user_query:
         users_qs = users_qs.filter(Q(username__icontains=user_query) | Q(email__icontains=user_query))
 
     users = users_qs[:25]
-    posts = Post.objects.select_related("author").order_by("-created_at")[:20]
+    posts = Post.objects.select_related("author").order_by("-is_pinned", "-created_at")[:25]
     comments = Comment.objects.select_related("author", "post").order_by("-created_at")[:20]
     chat_messages = ChatMessage.objects.select_related("author").order_by("-created_at")[:25]
     quests = Quest.objects.all().order_by("-is_active", "quest_type", "id")
@@ -296,15 +297,28 @@ def panel_dashboard_view(request: HttpRequest) -> HttpResponse:
     active_banner = SiteBanner.objects.filter(is_active=True).order_by("-updated_at").first()
     logs = ModerationLog.objects.select_related("moderator").order_by("-created_at")[:25]
 
+    audits_qs = LoginAuditLog.objects.select_related("user").order_by("-created_at")
+    if audit_status in {c[0] for c in LoginAuditLog.Status.choices}:
+        audits_qs = audits_qs.filter(status=audit_status)
+    login_audits = audits_qs[:35]
+
+    home_page = SitePage.get_page("home")
+    about_page = SitePage.get_page("about")
+
     context = {
         "users": users,
         "user_query": user_query,
+        "audit_status": audit_status,
+        "audit_statuses": LoginAuditLog.Status.choices,
+        "login_audits": login_audits,
         "posts": posts,
         "comments": comments,
         "chat_messages": chat_messages,
         "quests": quests,
         "quest_form": QuestManageForm(),
         "spam_form": SpamRuleForm(),
+        "home_page_form": SitePageForm(instance=home_page, prefix="home"),
+        "about_page_form": SitePageForm(instance=about_page, prefix="about"),
         "open_reports": open_reports,
         "spam_rules": spam_rules,
         "active_banner": active_banner,
@@ -689,4 +703,45 @@ def manage_banner_view(request: HttpRequest) -> HttpResponse:
     banner = SiteBanner.objects.create(message=message, url=url, is_active=True)
     _log_action(request.user, "enable_banner", "banner", banner.pk, message[:80])
     messages.success(request, "Системное объявление опубликовано.")
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def toggle_post_pinned_view(request: HttpRequest, post_id: int) -> HttpResponse:
+    post = get_object_or_404(Post, pk=post_id)
+    post.is_pinned = not post.is_pinned
+    post.save(update_fields=["is_pinned"])
+    _log_action(request.user, "pin_post", "post", post.pk, f"{post.title[:60]} pinned={post.is_pinned}")
+    messages.success(request, f"Статья «{post.title}» {'закреплена вверху списка' if post.is_pinned else 'откреплена'}.")
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def toggle_post_creator_view(request: HttpRequest, post_id: int) -> HttpResponse:
+    post = get_object_or_404(Post, pk=post_id)
+    post.is_from_creator = not post.is_from_creator
+    post.save(update_fields=["is_from_creator"])
+    _log_action(request.user, "creator_mark", "post", post.pk, f"{post.title[:60]} creator={post.is_from_creator}")
+    messages.success(request, f"Метка «От создателя» {'добавлена' if post.is_from_creator else 'снята'}.")
+    return redirect("moderation:panel")
+
+
+@moderator_required
+@require_POST
+def edit_site_page_view(request: HttpRequest, slug: str) -> HttpResponse:
+    if slug not in ("home", "about"):
+        messages.error(request, "Неизвестная страница.")
+        return redirect("moderation:panel")
+
+    page = SitePage.get_page(slug)
+    form = SitePageForm(request.POST, instance=page, prefix=slug)
+    if form.is_valid():
+        form.save()
+        _log_action(request.user, "edit_page", "site_page", page.pk, f"slug={slug}")
+        messages.success(request, f"Содержимое страницы «{slug}» обновлено.")
+    else:
+        for err in form.errors.values():
+            messages.error(request, err[0])
     return redirect("moderation:panel")

@@ -34,13 +34,13 @@ def get_recommended_posts(user, base_qs: QuerySet | None = None, limit: int | No
         qs = qs.annotate(tag_match=Value(0, output_field=IntegerField()))
 
     if mode == "tags_only" and preferred_ids:
-        qs = qs.filter(tags__in=preferred_ids).distinct().order_by("-is_promo_active", "-tag_match", "-likes_count", "-created_at")
+        qs = qs.filter(tags__in=preferred_ids).distinct().order_by("-is_pinned", "-is_promo_active", "-tag_match", "-likes_count", "-created_at")
     elif mode == "popular":
-        qs = qs.order_by("-is_promo_active", "-likes_count", "-views_count", "-created_at")
+        qs = qs.order_by("-is_pinned", "-is_promo_active", "-likes_count", "-views_count", "-created_at")
     elif mode == "fresh":
-        qs = qs.order_by("-is_promo_active", "-created_at")
+        qs = qs.order_by("-is_pinned", "-is_promo_active", "-created_at")
     else:
-        qs = qs.order_by("-is_promo_active", "-tag_match", "-likes_count", "-views_count", "-created_at")
+        qs = qs.order_by("-is_pinned", "-is_promo_active", "-tag_match", "-likes_count", "-views_count", "-created_at")
 
     if limit is not None:
         return qs[:limit]

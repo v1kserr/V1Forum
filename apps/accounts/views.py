@@ -3,11 +3,13 @@ import secrets
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth import views as auth_views
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import PasswordChangeForm, SetPasswordForm
 from django.contrib.sessions.models import Session
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse_lazy
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
@@ -21,7 +23,7 @@ from apps.accounts.forms import (
     RecommendationSettingsForm,
     RegisterForm,
 )
-from apps.accounts.models import User, UserFollow
+from apps.accounts.models import LoginAuditLog, User, UserFollow
 from apps.accounts.oauth import (
     build_google_auth_url,
     exchange_google_code,
@@ -35,6 +37,25 @@ from apps.core.ratelimit import check_rate_limit, get_client_ip
 from apps.gamification.models import CoinTransaction
 from apps.notifications.models import Notification
 from apps.notifications.services import NotificationService
+
+
+def _record_login_audit(
+    request: HttpRequest,
+    username_attempted: str,
+    user: User | None,
+    method: str,
+    status: str,
+    reason: str = "",
+) -> None:
+    LoginAuditLog.objects.create(
+        user=user,
+        username_attempted=(username_attempted or "-")[:64],
+        ip_address=get_client_ip(request)[:64],
+        user_agent=request.META.get("HTTP_USER_AGENT", "")[:255],
+        method=method,
+        status=status,
+        reason=reason[:120],
+    )
 
 
 def register_view(request: HttpRequest) -> HttpResponse:
@@ -92,6 +113,14 @@ def login_view(request: HttpRequest) -> HttpResponse:
         user_allowed, _, user_retry = check_rate_limit("login", f"{ip}:{raw_username.lower()}", limit=5, window_seconds=300)
         if not ip_allowed or not user_allowed:
             wait_s = max(ip_retry, user_retry)
+            _record_login_audit(
+                request,
+                raw_username,
+                None,
+                LoginAuditLog.Method.PASSWORD,
+                LoginAuditLog.Status.BLOCKED,
+                "rate_limit",
+            )
             messages.error(request, f"Превышен лимит попыток входа. Подождите {wait_s} сек.")
             return render(
                 request,
@@ -105,6 +134,15 @@ def login_view(request: HttpRequest) -> HttpResponse:
             password = form.cleaned_data["password"]
             user = authenticate(request, username=username, password=password)
             if user is None:
+                matched = User.objects.filter(username=username).first()
+                _record_login_audit(
+                    request,
+                    username,
+                    matched,
+                    LoginAuditLog.Method.PASSWORD,
+                    LoginAuditLog.Status.FAILED,
+                    "invalid_credentials",
+                )
                 messages.error(request, "Неверный логин или пароль.")
             else:
                 if user.is_banned and user.banned_until and user.banned_until <= timezone.now():
@@ -114,9 +152,24 @@ def login_view(request: HttpRequest) -> HttpResponse:
                     user.save(update_fields=["is_banned", "banned_until", "ban_reason"])
                 if user.is_currently_banned:
                     reason = user.ban_reason or "Нарушение правил сообщества."
+                    _record_login_audit(
+                        request,
+                        username,
+                        user,
+                        LoginAuditLog.Method.PASSWORD,
+                        LoginAuditLog.Status.BLOCKED,
+                        "banned",
+                    )
                     messages.error(request, f"Аккаунт заблокирован: {reason}")
                 else:
                     login(request, user)
+                    _record_login_audit(
+                        request,
+                        user.username,
+                        user,
+                        LoginAuditLog.Method.PASSWORD,
+                        LoginAuditLog.Status.SUCCESS,
+                    )
                     if next_url and url_has_allowed_host_and_scheme(
                         next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
                     ):
@@ -219,10 +272,25 @@ def google_callback_view(request: HttpRequest) -> HttpResponse:
 
     user, err = resolve_or_create_google_user(userinfo)
     if err or user is None:
+        _record_login_audit(
+            request,
+            str(userinfo.get("email", "google")),
+            None,
+            LoginAuditLog.Method.GOOGLE,
+            LoginAuditLog.Status.BLOCKED if "заблокирован" in err else LoginAuditLog.Status.FAILED,
+            err[:120],
+        )
         messages.error(request, err or "Ошибка входа через Google.")
         return redirect("accounts:login")
 
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    _record_login_audit(
+        request,
+        user.username,
+        user,
+        LoginAuditLog.Method.GOOGLE,
+        LoginAuditLog.Status.SUCCESS,
+    )
     messages.success(request, f"Вход через Google выполнен: @{user.username}")
     return redirect("core:home")
 
@@ -440,8 +508,24 @@ def settings_view(request: HttpRequest) -> HttpResponse:
             "premium_form": premium_form,
             "recommendation_form": recommendation_form,
             "password_form": password_form,
+            "login_audits": LoginAuditLog.objects.filter(user=user)[:10],
         },
     )
+
+
+class RateLimitedPasswordResetView(auth_views.PasswordResetView):
+    template_name = "accounts/password_reset_form.html"
+    email_template_name = "accounts/password_reset_email.txt"
+    subject_template_name = "accounts/password_reset_subject.txt"
+    success_url = reverse_lazy("accounts:password_reset_done")
+
+    def post(self, request: HttpRequest, *args, **kwargs) -> HttpResponse:
+        ip = get_client_ip(request)
+        allowed, _, retry_after = check_rate_limit("pwd_reset", ip, limit=5, window_seconds=900)
+        if not allowed:
+            messages.error(request, f"Слишком много запросов сброса пароля. Подождите {retry_after} сек.")
+            return redirect("accounts:password_reset")
+        return super().post(request, *args, **kwargs)
 
 
 @login_required

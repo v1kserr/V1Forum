@@ -42,6 +42,12 @@ class Tag(models.Model):
 
 
 class Post(models.Model):
+    class ArticleType(models.TextChoices):
+        DISCUSSION = "discussion", "Обсуждения"
+        TUTORIAL = "tutorial", "Обучающие статьи"
+        NEWS = "news", "Новости"
+        CASE = "case", "Разборы"
+
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -49,6 +55,14 @@ class Post(models.Model):
     )
     title = models.CharField(max_length=160)
     slug = models.SlugField(max_length=180, unique=True, blank=True)
+    article_type = models.CharField(
+        max_length=16,
+        choices=ArticleType.choices,
+        default=ArticleType.DISCUSSION,
+        db_index=True,
+    )
+    is_pinned = models.BooleanField(default=False, db_index=True)
+    is_from_creator = models.BooleanField(default=False, db_index=True)
     body_markdown = models.TextField(max_length=30000)
     body_html = models.TextField(editable=False, default="")
     tags = models.ManyToManyField(Tag, blank=True, related_name="posts")
@@ -86,6 +100,11 @@ class Post(models.Model):
         if len(plain) <= 155:
             return plain
         return plain[:152].rstrip() + "..."
+
+    @property
+    def reading_time_minutes(self) -> int:
+        words = len((self.body_markdown or "").split())
+        return max(1, round(words / 180))
 
     def __str__(self) -> str:
         return self.title

@@ -29,7 +29,10 @@
           {{ field.errors }}
         </div>
       {% endfor %}
-      <button type="submit" class="btn btn-primary">Войти</button>
+      <div class="row-between">
+        <button type="submit" class="btn btn-primary">Войти</button>
+        <a href="{% url 'accounts:password_reset' %}" class="mono small">Забыли пароль?</a>
+      </div>
     </form>
   </section>
 

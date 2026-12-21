@@ -10,6 +10,12 @@ TAG_PATTERN = re.compile(r"^[a-zA-Z0-9а-яА-ЯёЁ_+\-#.]{2,24}$")
 
 
 class PostForm(forms.ModelForm):
+    article_type = forms.ChoiceField(
+        required=False,
+        choices=Post.ArticleType.choices,
+        initial=Post.ArticleType.DISCUSSION,
+        label="Тип публикации",
+    )
     tags_input = forms.CharField(
         required=False,
         max_length=140,
@@ -36,9 +42,10 @@ class PostForm(forms.ModelForm):
 
     class Meta:
         model = Post
-        fields = ("title", "body_markdown")
+        fields = ("title", "article_type", "body_markdown")
         labels = {
             "title": "Заголовок статьи",
+            "article_type": "Тип публикации",
             "body_markdown": "Текст в формате Markdown",
         }
         widgets = {
@@ -63,6 +70,9 @@ class PostForm(forms.ModelForm):
         if len(body) < 20:
             raise forms.ValidationError("Текст статьи должен содержать минимум 20 символов.")
         return body
+
+    def clean_article_type(self) -> str:
+        return self.cleaned_data.get("article_type") or Post.ArticleType.DISCUSSION
 
     def clean_tags_input(self) -> List[str]:
         raw = self.cleaned_data.get("tags_input", "")

@@ -1,6 +1,7 @@
 import os
 import secrets
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -102,26 +103,57 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-# Database: SQLite by default for zero-config launch; PostgreSQL via env vars
-if os.environ.get("POSTGRES_DB"):
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.environ["POSTGRES_DB"],
-            "USER": os.environ.get("POSTGRES_USER", "v1forum"),
-            "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
-            "HOST": os.environ.get("POSTGRES_HOST", "127.0.0.1"),
-            "PORT": os.environ.get("POSTGRES_PORT", "5432"),
-            "CONN_MAX_AGE": 60,
+def build_database_config(env: dict[str, str] | None = None) -> dict[str, dict]:
+    source = env if env is not None else os.environ
+    db_url = source.get("DATABASE_URL", "").strip()
+    if db_url.startswith(("postgres://", "postgresql://")):
+        parsed = urlparse(db_url)
+        query = parse_qs(parsed.query)
+        options: dict[str, str | int] = {"connect_timeout": 5}
+        if query.get("sslmode"):
+            options["sslmode"] = query["sslmode"][0]
+        return {
+            "default": {
+                "ENGINE": "django.db.backends.postgresql",
+                "NAME": unquote(parsed.path.lstrip("/") or "v1forum"),
+                "USER": unquote(parsed.username or "v1forum"),
+                "PASSWORD": unquote(parsed.password or ""),
+                "HOST": parsed.hostname or "127.0.0.1",
+                "PORT": str(parsed.port or 5432),
+                "CONN_MAX_AGE": 60,
+                "CONN_HEALTH_CHECKS": True,
+                "OPTIONS": options,
+            }
         }
-    }
-else:
-    DATABASES = {
+
+    if source.get("POSTGRES_DB"):
+        options = {"connect_timeout": 5}
+        sslmode = source.get("POSTGRES_SSLMODE", "").strip()
+        if sslmode:
+            options["sslmode"] = sslmode
+        return {
+            "default": {
+                "ENGINE": "django.db.backends.postgresql",
+                "NAME": source["POSTGRES_DB"],
+                "USER": source.get("POSTGRES_USER", "v1forum"),
+                "PASSWORD": source.get("POSTGRES_PASSWORD", ""),
+                "HOST": source.get("POSTGRES_HOST", "127.0.0.1"),
+                "PORT": source.get("POSTGRES_PORT", "5432"),
+                "CONN_MAX_AGE": 60,
+                "CONN_HEALTH_CHECKS": True,
+                "OPTIONS": options,
+            }
+        }
+
+    return {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
         }
     }
+
+
+DATABASES = build_database_config()
 
 # Channels layer & Cache: Redis when REDIS_URL is set, otherwise local memory for dev
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
@@ -195,6 +227,19 @@ SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 # Google OAuth 2.0
 GOOGLE_OAUTH_CLIENT_ID = os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET", "")
+
+# Email & Password Reset (30 min token lifetime)
+PASSWORD_RESET_TIMEOUT = 1800
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "noreply@v1-forum.duckdns.org")
+if os.environ.get("EMAIL_HOST"):
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = os.environ["EMAIL_HOST"]
+    EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+    EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+    EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+    EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "1") == "1"
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
 # Reverse-proxy headers (Nginx -> Daphne)
 USE_X_FORWARDED_HOST = True

@@ -14,30 +14,80 @@
       <a href="{% url 'blog:create' %}" class="btn btn-primary">+ Написать статью</a>
     </div>
 
-    <form method="get" action="{% url 'blog:list' %}" class="row-gap">
+    <div class="tabs-row mb-12" role="tablist" aria-label="Категории статей">
+      {% for tab_slug, tab_label in article_tabs %}
+        <a
+          href="?tab={{ tab_slug }}{% if active_tag %}&tag={{ active_tag.slug }}{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}{% if author_filter %}&author={{ author_filter }}{% endif %}{% if period %}&period={{ period }}{% endif %}{% if date_from %}&date_from={{ date_from }}{% endif %}{% if date_to %}&date_to={{ date_to }}{% endif %}{% if sort %}&sort={{ sort }}{% endif %}"
+          class="tab-link {% if tab == tab_slug %}active{% endif %}"
+        >{{ tab_label }}</a>
+      {% endfor %}
+    </div>
+
+    <form method="get" action="{% url 'blog:list' %}" class="filter-grid">
+      <input type="hidden" name="tab" value="{{ tab }}">
       {% if active_tag %}
         <input type="hidden" name="tag" value="{{ active_tag.slug }}">
       {% endif %}
-      <input type="text" name="q" value="{{ query }}" placeholder="Поиск по заголовку и коду..." class="mono-input">
-      <select name="sort">
-        <option value="new" {% if sort == "new" %}selected{% endif %}>Сначала новые</option>
-        <option value="recommended" {% if sort == "recommended" %}selected{% endif %}>Рекомендации для вас</option>
-        <option value="top" {% if sort == "top" %}selected{% endif %}>По лайкам</option>
-      </select>
-      <button type="submit" class="btn">Найти</button>
-      {% if user.is_authenticated %}
-        <a href="{% url 'accounts:settings' %}?tab=recommendations" class="btn">Настроить рекомендации</a>
-        <a href="{% url 'blog:list' %}?following=1" class="btn {% if following_only %}btn-primary{% endif %}">Подписки</a>
-        <a href="{% url 'blog:list' %}?bookmarked=1" class="btn {% if bookmarked_only %}btn-primary{% endif %}">Закладки</a>
-      {% endif %}
-      {% if active_tag or query or bookmarked_only or following_only %}
-        <a href="{% url 'blog:list' %}" class="btn">Сброс</a>
-      {% endif %}
+      <div>
+        <label for="id_q" class="small muted">Поиск</label>
+        <input id="id_q" type="text" name="q" value="{{ query }}" placeholder="Заголовок, текст или @автор..." class="mono-input">
+      </div>
+      <div>
+        <label for="id_author" class="small muted">Автор</label>
+        <select id="id_author" name="author">
+          <option value="">Все авторы</option>
+          {% for a in active_authors %}
+            <option value="{{ a.username }}" {% if author_filter == a.username %}selected{% endif %}>
+              @{{ a.username }}{% if a.display_name %} ({{ a.display_name }}){% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="id_period" class="small muted">Период</label>
+        <select id="id_period" name="period">
+          <option value="">Любое время</option>
+          <option value="today" {% if period == "today" %}selected{% endif %}>За 24 часа</option>
+          <option value="7d" {% if period == "7d" %}selected{% endif %}>За 7 дней</option>
+          <option value="30d" {% if period == "30d" %}selected{% endif %}>За 30 дней</option>
+        </select>
+      </div>
+      <div>
+        <label for="id_date_from" class="small muted">Дата от</label>
+        <input id="id_date_from" type="date" name="date_from" value="{{ date_from }}">
+      </div>
+      <div>
+        <label for="id_date_to" class="small muted">Дата до</label>
+        <input id="id_date_to" type="date" name="date_to" value="{{ date_to }}">
+      </div>
+      <div>
+        <label for="id_sort" class="small muted">Сортировка</label>
+        <select id="id_sort" name="sort">
+          <option value="new" {% if sort == "new" %}selected{% endif %}>Сначала новые</option>
+          <option value="old" {% if sort == "old" %}selected{% endif %}>Сначала старые</option>
+          <option value="popular" {% if sort == "popular" %}selected{% endif %}>Популярные</option>
+          <option value="recommended" {% if sort == "recommended" %}selected{% endif %}>Рекомендации</option>
+        </select>
+      </div>
+      <div class="row-gap">
+        <button type="submit" class="btn btn-primary">Применить</button>
+        {% if active_tag or query or author_filter or period or date_from or date_to or bookmarked_only or following_only or tab != "all" %}
+          <a href="{% url 'blog:list' %}" class="btn">Сброс</a>
+        {% endif %}
+      </div>
     </form>
+
+    {% if user.is_authenticated %}
+      <div class="row-gap mt-12">
+        <a href="{% url 'accounts:settings' %}?tab=recommendations" class="btn btn-sm">Настроить рекомендации</a>
+        <a href="{% url 'blog:list' %}?following=1" class="btn btn-sm {% if following_only %}btn-primary{% endif %}">Подписки</a>
+        <a href="{% url 'blog:list' %}?bookmarked=1" class="btn btn-sm {% if bookmarked_only %}btn-primary{% endif %}">Закладки</a>
+      </div>
+    {% endif %}
 
     <div class="tag-list">
       {% for tag in popular_tags %}
-        <a href="{% url 'blog:list' %}?tag={{ tag.slug }}" class="tag-pill {% if active_tag and active_tag.pk == tag.pk %}active{% endif %}">
+        <a href="{% url 'blog:list' %}?tag={{ tag.slug }}{% if tab != 'all' %}&tab={{ tab }}{% endif %}" class="tag-pill {% if active_tag and active_tag.pk == tag.pk %}active{% endif %}">
           #{{ tag.name }} ({{ tag.post_cnt }})
         </a>
       {% endfor %}
@@ -47,11 +97,18 @@
   {% for post in page_obj %}
     <article class="bento-card span-6 {{ post.author.active_frame_class }}">
       <div class="row-between small mono muted">
-        <span>
+        <span class="row-gap">
           <a href="{% url 'accounts:profile' post.author.username %}">@{{ post.author.username }}</a>
           {% if post.author.active_badge_label %}
             <span class="premium-badge">{{ post.author.active_badge_label }}</span>
           {% endif %}
+          {% if post.is_pinned %}
+            <span class="mod-badge badge-pinned">ЗАКРЕПЛЕНО</span>
+          {% endif %}
+          {% if post.is_from_creator %}
+            <span class="mod-badge badge-creator">ОТ СОЗДАТЕЛЯ</span>
+          {% endif %}
+          <span class="mod-badge">{{ post.get_article_type_display|upper }}</span>
           {% if post.is_promoted %}
             <span class="mod-badge">PROMO</span>
           {% endif %}
@@ -65,7 +122,7 @@
         {% endfor %}
       </div>
       <div class="row-between small mono muted">
-        <span>♥ {{ post.likes_count }} · 💬 {{ post.comments_total }} · 👁 {{ post.views_count }}</span>
+        <span>♥ {{ post.likes_count }} · 💬 {{ post.comments_total }} · 👁 {{ post.views_count }} · ~{{ post.reading_time_minutes }} мин</span>
         <a href="{{ post.get_absolute_url }}">Читать →</a>
       </div>
     </article>
@@ -78,10 +135,10 @@
       <span class="mono small muted">Страница {{ page_obj.number }} из {{ page_obj.paginator.num_pages }}</span>
       <div class="row-gap">
         {% if page_obj.has_previous %}
-          <a href="?page={{ page_obj.previous_page_number }}&sort={{ sort }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if active_tag %}&tag={{ active_tag.slug }}{% endif %}" class="btn btn-sm">← Назад</a>
+          <a href="?page={{ page_obj.previous_page_number }}&tab={{ tab }}&sort={{ sort }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if active_tag %}&tag={{ active_tag.slug }}{% endif %}{% if author_filter %}&author={{ author_filter }}{% endif %}{% if period %}&period={{ period }}{% endif %}{% if date_from %}&date_from={{ date_from }}{% endif %}{% if date_to %}&date_to={{ date_to }}{% endif %}{% if following_only %}&following=1{% endif %}{% if bookmarked_only %}&bookmarked=1{% endif %}" class="btn btn-sm">← Назад</a>
         {% endif %}
         {% if page_obj.has_next %}
-          <a href="?page={{ page_obj.next_page_number }}&sort={{ sort }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if active_tag %}&tag={{ active_tag.slug }}{% endif %}" class="btn btn-sm">Вперёд →</a>
+          <a href="?page={{ page_obj.next_page_number }}&tab={{ tab }}&sort={{ sort }}{% if query %}&q={{ query|urlencode }}{% endif %}{% if active_tag %}&tag={{ active_tag.slug }}{% endif %}{% if author_filter %}&author={{ author_filter }}{% endif %}{% if period %}&period={{ period }}{% endif %}{% if date_from %}&date_from={{ date_from }}{% endif %}{% if date_to %}&date_to={{ date_to }}{% endif %}{% if following_only %}&following=1{% endif %}{% if bookmarked_only %}&bookmarked=1{% endif %}" class="btn btn-sm">Вперёд →</a>
         {% endif %}
       </div>
     </div>

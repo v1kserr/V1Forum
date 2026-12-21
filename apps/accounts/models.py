@@ -237,3 +237,35 @@ class UserFollow(models.Model):
                 name="prevent_self_follow",
             ),
         ]
+
+
+class LoginAuditLog(models.Model):
+    class Method(models.TextChoices):
+        PASSWORD = "password", "Пароль"
+        GOOGLE = "google", "Google OAuth"
+
+    class Status(models.TextChoices):
+        SUCCESS = "success", "Успешно"
+        FAILED = "failed", "Ошибка"
+        BLOCKED = "blocked", "Заблокирован"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="login_audits",
+    )
+    username_attempted = models.CharField(max_length=64, db_index=True)
+    ip_address = models.CharField(max_length=64, default="unknown")
+    user_agent = models.CharField(max_length=255, blank=True, default="")
+    method = models.CharField(max_length=16, choices=Method.choices, default=Method.PASSWORD)
+    status = models.CharField(max_length=16, choices=Status.choices, db_index=True)
+    reason = models.CharField(max_length=120, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.username_attempted} ({self.status}) @ {self.ip_address}"

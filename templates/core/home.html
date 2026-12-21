@@ -7,14 +7,11 @@
   <!-- Hero Cube -->
   <section class="bento-card bento-card-alt span-8">
     <div class="card-kicker">
-      <span>IT COMMUNITY // WINTER CONCRETE</span>
-      <span>BUILD 1.1</span>
+      <span>{{ home_page.hero_kicker|default:"IT COMMUNITY // WINTER CONCRETE" }}</span>
+      <span>BUILD 1.2</span>
     </div>
-    <h1 class="hero-title">Инженерные заметки, чистый Markdown и терминальный чат без визуального шума.</h1>
-    <p class="muted">
-      Утилитарная платформа для разработчиков и специалистов по безопасности. Пишите статьи с древовидным обсуждением,
-      обменивайтесь кодом в WebSocket-терминале, выполняйте квесты и открывайте зимнюю Premium-кастомизацию.
-    </p>
+    <h1 class="hero-title">{{ home_page.hero_title }}</h1>
+    <p class="muted">{{ home_page.hero_subtitle }}</p>
     <div class="row-gap">
       <a href="{% url 'blog:create' %}" class="btn btn-primary">
         <svg class="icon" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
@@ -53,6 +50,16 @@
       </div>
     </div>
   </section>
+
+  {% if home_page.extra_html %}
+    <section class="bento-card span-12">
+      <div class="card-kicker">ОБЪЯВЛЕНИЕ // РЕДАКЦИЯ</div>
+      {% if home_page.extra_title %}
+        <h2 class="card-title">{{ home_page.extra_title }}</h2>
+      {% endif %}
+      <div class="markdown-body">{{ home_page.extra_html|safe }}</div>
+    </section>
+  {% endif %}
 
   <!-- Active Quests Cube -->
   <section class="bento-card span-4">
@@ -143,10 +150,16 @@
       {% for post in recommended_posts %}
         <article class="bento-card bento-card-alt span-6 {{ post.author.active_frame_class }}">
           <div class="row-between small mono muted">
-            <span>
+            <span class="row-gap">
               <a href="{% url 'accounts:profile' post.author.username %}">@{{ post.author.username }}</a>
               {% if post.author.active_badge_label %}
                 <span class="premium-badge">{{ post.author.active_badge_label }}</span>
+              {% endif %}
+              {% if post.is_pinned %}
+                <span class="mod-badge badge-pinned">ЗАКРЕПЛЕНО</span>
+              {% endif %}
+              {% if post.is_from_creator %}
+                <span class="mod-badge badge-creator">ОТ СОЗДАТЕЛЯ</span>
               {% endif %}
             </span>
             <span>{{ post.created_at|date:"d.m.Y" }}</span>

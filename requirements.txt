@@ -19,6 +19,7 @@ msgpack==1.2.4
 nh3==0.3.8
 packaging==26.4
 pillow==13.0.0
+psycopg[binary]==3.3.10
 pycparser==3.12
 Pygments==2.21.0
 pyOpenSSL==26.5.1

@@ -1,5 +1,6 @@
 from django import forms
 
+from apps.core.models import SitePage
 from apps.gamification.models import Quest
 from apps.moderation.models import SpamRule
 
@@ -53,3 +54,29 @@ class SpamRuleForm(forms.ModelForm):
         if len(val) < 3:
             raise forms.ValidationError("Фраза должна содержать минимум 3 символа.")
         return val
+
+
+class SitePageForm(forms.ModelForm):
+    class Meta:
+        model = SitePage
+        fields = (
+            "hero_kicker",
+            "hero_title",
+            "hero_subtitle",
+            "extra_title",
+            "extra_markdown",
+            "rules_markdown",
+        )
+        labels = {
+            "hero_kicker": "Надзаголовок (Kicker)",
+            "hero_title": "Главный заголовок",
+            "hero_subtitle": "Подзаголовок / описание",
+            "extra_title": "Заголовок доп. блока",
+            "extra_markdown": "Текст доп. блока (Markdown)",
+            "rules_markdown": "Блок правил (Markdown)",
+        }
+        widgets = {
+            "hero_subtitle": forms.Textarea(attrs={"rows": 3}),
+            "extra_markdown": forms.Textarea(attrs={"rows": 4}),
+            "rules_markdown": forms.Textarea(attrs={"rows": 4}),
+        }

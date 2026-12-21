@@ -12,6 +12,7 @@ from apps.blog.recommendations import get_recommended_posts
 from apps.blog.search import filter_posts_by_query
 from apps.chat.models import ChatMessage
 from apps.core.markdown_utils import render_safe_markdown
+from apps.core.models import SitePage
 from apps.core.ratelimit import check_rate_limit, get_client_ip
 from apps.gamification.models import Quest
 
@@ -52,6 +53,7 @@ def home_view(request: HttpRequest) -> HttpResponse:
         request,
         "core/home.html",
         {
+            "home_page": SitePage.get_page("home"),
             "latest_posts": latest_posts,
             "recommended_posts": recommended_posts,
             "preferred_tags": preferred_tags,
@@ -64,7 +66,7 @@ def home_view(request: HttpRequest) -> HttpResponse:
 
 
 def about_view(request: HttpRequest) -> HttpResponse:
-    return render(request, "core/about.html")
+    return render(request, "core/about.html", {"about_page": SitePage.get_page("about")})
 
 
 def _run_global_search(query: str, post_limit: int = 20):

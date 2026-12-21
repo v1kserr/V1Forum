@@ -12,6 +12,7 @@
 {% endblock %}
 
 {% block content %}
+<progress id="reading-progress" class="reading-progress" value="0" max="100" aria-label="Прогресс чтения"></progress>
 <div class="bento-grid">
   <article class="bento-card span-12 {{ post.author.active_frame_class }}">
     <div class="row-between small mono muted">
@@ -26,11 +27,18 @@
         {% if post.author.active_custom_status %}
           <span class="custom-status-pill {{ post.author.active_status_color_class }}">{{ post.author.active_custom_status }}</span>
         {% endif %}
+        {% if post.is_pinned %}
+          <span class="mod-badge badge-pinned">ЗАКРЕПЛЕНО</span>
+        {% endif %}
+        {% if post.is_from_creator %}
+          <span class="mod-badge badge-creator">ОТ СОЗДАТЕЛЯ</span>
+        {% endif %}
+        <span class="mod-badge">{{ post.get_article_type_display|upper }}</span>
         {% if post.is_promoted %}
           <span class="mod-badge">PROMO</span>
         {% endif %}
       </div>
-      <span>{{ post.created_at|date:"d.m.Y H:i" }} · 👁 {{ post.views_count }}</span>
+      <span>{{ post.created_at|date:"d.m.Y H:i" }} · ~{{ post.reading_time_minutes }} мин чтения · 👁 {{ post.views_count }}</span>
     </div>
 
     <h1 class="hero-title">{{ post.title }}</h1>
@@ -41,8 +49,14 @@
       {% endfor %}
     </div>
 
-    <div class="markdown-body">
-      {{ post.body_html|safe }}
+    <div class="article-reading-grid mt-12">
+      <div id="article-prose" class="markdown-body article-prose">
+        {{ post.body_html|safe }}
+      </div>
+      <aside id="article-toc-card" class="bento-card bento-card-alt toc-card" hidden>
+        <div class="card-kicker">СОДЕРЖАНИЕ</div>
+        <nav id="article-toc" class="toc-list" aria-label="Оглавление статьи"></nav>
+      </aside>
     </div>
 
     {% if poll_data %}

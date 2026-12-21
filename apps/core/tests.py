@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from asgiref.sync import async_to_sync
 from channels.testing import WebsocketCommunicator
+from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, TransactionTestCase, override_settings
@@ -11,12 +12,12 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
-from apps.accounts.models import User, UserFollow
+from apps.accounts.models import LoginAuditLog, User, UserFollow
 from apps.accounts.oauth import resolve_or_create_google_user
 from apps.blog.models import Comment, Poll, PollOption, PollVote, Post, PostBookmark, Tag, build_comment_tree
 from apps.chat.models import ChatMessage
 from apps.core.markdown_utils import highlight_code_snippet, render_safe_markdown
-from apps.core.models import SiteBanner
+from apps.core.models import SiteBanner, SitePage
 from apps.gamification.models import Quest
 from apps.moderation.models import Report, SpamRule
 from apps.notifications.models import Notification
@@ -735,3 +736,229 @@ class WebSocketChatTests(TransactionTestCase):
             self.assertFalse(bad_ok)
 
         async_to_sync(run_ws)()
+
+
+class PlatformUpgradeTests(TestCase):
+    def setUp(self) -> None:
+        cache.clear()
+        self.admin = User.objects.create_user(
+            username="root_admin",
+            email="admin@v1forum.local",
+            password="Str0ng!AdminPass#2026",
+            role=User.Role.ADMIN,
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.alice = User.objects.create_user(
+            username="alice_dev",
+            display_name="Алиса Разработчик",
+            email="alice@v1forum.local",
+            password="Str0ng!AlicePass#2026",
+        )
+        self.bob = User.objects.create_user(
+            username="bob_sec",
+            display_name="Боб Инженер",
+            email="bob@v1forum.local",
+            password="Str0ng!BobPass#2026",
+        )
+
+    def test_article_search_filters_tabs_pin_and_reading_ux(self) -> None:
+        p_old = Post.objects.create(
+            author=self.alice,
+            title="Старый туториал по Python",
+            body_markdown="Подробное руководство по Django ORM.",
+            article_type=Post.ArticleType.TUTORIAL,
+            likes_count=5,
+        )
+        Post.objects.filter(pk=p_old.pk).update(created_at=timezone.now() - timedelta(days=10))
+
+        p_new = Post.objects.create(
+            author=self.bob,
+            title="Свежие новости безопасности",
+            body_markdown="## Первый шаг\n\nТекст первого раздела.\n\n## Второй шаг\n\nТекст второго раздела.",
+            article_type=Post.ArticleType.NEWS,
+            likes_count=1,
+        )
+
+        p_pin = Post.objects.create(
+            author=self.bob,
+            title="Закреплённый разбор от создателя",
+            body_markdown="Важный манифест платформы.",
+            article_type=Post.ArticleType.CASE,
+            is_pinned=True,
+            is_from_creator=True,
+            likes_count=20,
+        )
+
+        resp_author_q = self.client.get(reverse("blog:list"), {"q": "Алиса"})
+        self.assertEqual(resp_author_q.status_code, 200)
+        self.assertContains(resp_author_q, p_old.title)
+        self.assertNotContains(resp_author_q, p_new.title)
+
+        resp_creator = self.client.get(reverse("blog:list"), {"tab": "creator"})
+        self.assertContains(resp_creator, p_pin.title)
+        self.assertNotContains(resp_creator, p_old.title)
+        self.assertNotContains(resp_creator, p_new.title)
+
+        resp_tut = self.client.get(reverse("blog:list"), {"tab": "tutorial"})
+        self.assertContains(resp_tut, p_old.title)
+        self.assertNotContains(resp_tut, p_new.title)
+
+        resp_period = self.client.get(reverse("blog:list"), {"period": "7d"})
+        self.assertNotContains(resp_period, p_old.title)
+        self.assertContains(resp_period, p_new.title)
+
+        resp_old_sort = self.client.get(reverse("blog:list"), {"sort": "old"})
+        ordered_ids = [p.pk for p in resp_old_sort.context["page_obj"].object_list]
+        self.assertEqual(ordered_ids[0], p_pin.pk)
+
+        detail_resp = self.client.get(p_new.get_absolute_url())
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertContains(detail_resp, 'id="reading-progress"')
+        self.assertContains(detail_resp, 'id="article-prose"')
+        self.assertContains(detail_resp, 'id="article-toc-card"')
+        self.assertContains(detail_resp, "мин чтения")
+
+    def test_admin_pin_creator_and_site_page_editor(self) -> None:
+        post = Post.objects.create(
+            author=self.alice,
+            title="Архитектура кеширования",
+            body_markdown="Текст про Redis и инвалидацию.",
+        )
+
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.post(reverse("moderation:toggle_post_pin", args=[post.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse("moderation:edit_site_page", args=["home"])).status_code, 403)
+
+        self.client.force_login(self.admin)
+        self.client.post(reverse("moderation:toggle_post_pin", args=[post.pk]))
+        self.client.post(reverse("moderation:toggle_post_creator", args=[post.pk]))
+        post.refresh_from_db()
+        self.assertTrue(post.is_pinned)
+        self.assertTrue(post.is_from_creator)
+
+        self.client.post(
+            reverse("moderation:edit_site_page", args=["home"]),
+            {
+                "home-hero_kicker": "CUSTOM // KICKER",
+                "home-hero_title": "Обновлённый заголовок Главной",
+                "home-hero_subtitle": "Подзаголовок из админки.",
+                "home-extra_title": "Важный блок",
+                "home-extra_markdown": "Текст объявления <script>alert(1)</script>",
+                "home-rules_markdown": "",
+            },
+        )
+        home_resp = self.client.get(reverse("core:home"))
+        self.assertContains(home_resp, "Обновлённый заголовок Главной")
+        self.assertContains(home_resp, "Текст объявления")
+        self.assertNotContains(home_resp, "<script>alert(1)</script>")
+
+        self.client.post(
+            reverse("moderation:edit_site_page", args=["about"]),
+            {
+                "about-hero_kicker": "ABOUT // EDIT",
+                "about-hero_title": "О нашем сообществе (ред.)",
+                "about-hero_subtitle": "Описание платформы из панели.",
+                "about-extra_title": "Миссия",
+                "about-extra_markdown": "## Ценности\n\nЧистый код и уважение.",
+                "about-rules_markdown": "1. Без спама.\n2. Только факты.",
+            },
+        )
+        about_resp = self.client.get(reverse("core:about"))
+        self.assertContains(about_resp, "О нашем сообществе (ред.)")
+        self.assertContains(about_resp, "Без спама.")
+        self.assertTrue(SitePage.objects.filter(slug="about").exists())
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_login_audit_log_and_password_reset_flow(self) -> None:
+        self.client.post(
+            reverse("accounts:login"),
+            {"username": "alice_dev", "password": "wrong-password"},
+            HTTP_USER_AGENT="Mozilla/5.0 TestBrowser",
+        )
+        self.assertTrue(
+            LoginAuditLog.objects.filter(
+                user=self.alice,
+                status=LoginAuditLog.Status.FAILED,
+                method=LoginAuditLog.Method.PASSWORD,
+            ).exists()
+        )
+
+        self.client.post(
+            reverse("accounts:login"),
+            {"username": "alice_dev", "password": "Str0ng!AlicePass#2026"},
+            HTTP_USER_AGENT="Mozilla/5.0 TestBrowser",
+        )
+        self.assertTrue(
+            LoginAuditLog.objects.filter(
+                user=self.alice,
+                status=LoginAuditLog.Status.SUCCESS,
+            ).exists()
+        )
+
+        self.alice.is_banned = True
+        self.alice.save(update_fields=["is_banned"])
+        self.client.logout()
+        self.client.post(
+            reverse("accounts:login"),
+            {"username": "alice_dev", "password": "Str0ng!AlicePass#2026"},
+        )
+        self.assertTrue(
+            LoginAuditLog.objects.filter(
+                user=self.alice,
+                status=LoginAuditLog.Status.BLOCKED,
+            ).exists()
+        )
+
+        self.client.force_login(self.admin)
+        panel_resp = self.client.get(reverse("moderation:panel"), {"audit_status": "failed"})
+        self.assertEqual(panel_resp.status_code, 200)
+        self.assertContains(panel_resp, "TestBrowser")
+
+        self.client.logout()
+        reset_req = self.client.post(
+            reverse("accounts:password_reset"),
+            {"email": "bob@v1forum.local"},
+        )
+        self.assertEqual(reset_req.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        body = mail.outbox[0].body
+        reset_path = [line for line in body.splitlines() if "/accounts/reset/" in line][0].strip()
+        from urllib.parse import urlparse
+
+        token_resp = self.client.get(urlparse(reset_path).path, follow=True)
+        self.assertEqual(token_resp.status_code, 200)
+        set_pw_url = token_resp.request["PATH_INFO"]
+        confirm_resp = self.client.post(
+            set_pw_url,
+            {"new_password1": "NewStr0ng!Pass#999", "new_password2": "NewStr0ng!Pass#999"},
+            follow=True,
+        )
+        self.assertEqual(confirm_resp.status_code, 200)
+        self.bob.refresh_from_db()
+        self.assertTrue(self.bob.check_password("NewStr0ng!Pass#999"))
+
+    def test_postgresql_database_config_builder(self) -> None:
+        from config.settings import build_database_config
+
+        pg_env = build_database_config(
+            {
+                "POSTGRES_DB": "v1forum",
+                "POSTGRES_USER": "v1user",
+                "POSTGRES_PASSWORD": "secret",
+                "POSTGRES_HOST": "127.0.0.1",
+                "POSTGRES_PORT": "5432",
+            }
+        )
+        self.assertEqual(pg_env["default"]["ENGINE"], "django.db.backends.postgresql")
+        self.assertEqual(pg_env["default"]["NAME"], "v1forum")
+        self.assertTrue(pg_env["default"]["CONN_HEALTH_CHECKS"])
+
+        pg_url = build_database_config(
+            {"DATABASE_URL": "postgresql://u1:p1@db.internal:5433/forumdb?sslmode=require"}
+        )
+        self.assertEqual(pg_url["default"]["ENGINE"], "django.db.backends.postgresql")
+        self.assertEqual(pg_url["default"]["HOST"], "db.internal")
+        self.assertEqual(pg_url["default"]["PORT"], "5433")
+        self.assertEqual(pg_url["default"]["NAME"], "forumdb")
+        self.assertEqual(pg_url["default"]["OPTIONS"]["sslmode"], "require")

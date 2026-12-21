@@ -326,4 +326,42 @@
       }, 200);
     });
   }
+
+  const prose = document.getElementById("article-prose");
+  const progressBar = document.getElementById("reading-progress");
+  if (prose && progressBar) {
+    const updateProgress = function () {
+      const rect = prose.getBoundingClientRect();
+      const total = Math.max(1, prose.offsetHeight - window.innerHeight * 0.65);
+      const passed = Math.max(0, window.innerHeight * 0.25 - rect.top);
+      const pct = Math.min(100, Math.max(0, Math.round((passed / total) * 100)));
+      progressBar.value = pct;
+    };
+    window.addEventListener("scroll", updateProgress, { passive: true });
+    window.addEventListener("resize", updateProgress, { passive: true });
+    updateProgress();
+  }
+
+  const tocBox = document.getElementById("article-toc");
+  const tocCard = document.getElementById("article-toc-card");
+  if (prose && tocBox && tocCard) {
+    const headings = prose.querySelectorAll("h1, h2, h3");
+    if (headings.length >= 2) {
+      tocCard.hidden = false;
+      headings.forEach(function (h, idx) {
+        if (!h.id) {
+          h.id = "sec-" + (idx + 1);
+        }
+        const a = document.createElement("a");
+        a.href = "#" + h.id;
+        a.textContent = (h.textContent || "").trim();
+        if (h.tagName === "H3") {
+          a.className = "toc-h3";
+        }
+        tocBox.appendChild(a);
+      });
+    } else {
+      tocCard.hidden = true;
+    }
+  }
 })();

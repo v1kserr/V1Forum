@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-from apps.accounts.models import User
+from apps.accounts.models import LoginAuditLog, User
 
 
 @admin.register(User)
@@ -35,3 +35,10 @@ class UserAdmin(BaseUserAdmin):
             },
         ),
     )
+
+
+@admin.register(LoginAuditLog)
+class LoginAuditLogAdmin(admin.ModelAdmin):
+    list_display = ("username_attempted", "method", "status", "ip_address", "created_at")
+    list_filter = ("method", "status")
+    search_fields = ("username_attempted", "ip_address", "user_agent")

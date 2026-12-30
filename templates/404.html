@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}404 Страница не найдена — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="card-kicker">HTTP 404 // NOT FOUND</div>
+    <h1 class="hero-title">Страница не найдена</h1>
+    <p class="muted">
+      Запрошенная статья или раздел были перемещены, удалены или никогда не существовали.
+    </p>
+    <div class="row-gap">
+      <a href="{% url 'core:home' %}" class="btn btn-primary">На главную</a>
+      <a href="{% url 'blog:list' %}" class="btn">Открыть статьи</a>
+      <a href="{% url 'core:search' %}" class="btn">Поиск по сайту</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

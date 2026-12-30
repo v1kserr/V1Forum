@@ -10,7 +10,7 @@ def get_recommended_posts(user, base_qs: QuerySet | None = None, limit: int | No
     preferred_tags, and active promotion boost.
     """
     now = timezone.now()
-    qs = base_qs if base_qs is not None else Post.objects.filter(is_hidden=False)
+    qs = base_qs if base_qs is not None else Post.objects.filter(is_hidden=False, status=Post.Status.PUBLISHED)
     qs = qs.select_related("author").prefetch_related("tags").annotate(
         comments_total=Count("comments", filter=Q(comments__is_hidden=False), distinct=True),
         is_promo_active=Case(

@@ -344,24 +344,75 @@
 
   const tocBox = document.getElementById("article-toc");
   const tocCard = document.getElementById("article-toc-card");
-  if (prose && tocBox && tocCard) {
+  if (prose) {
     const headings = prose.querySelectorAll("h1, h2, h3");
-    if (headings.length >= 2) {
-      tocCard.hidden = false;
-      headings.forEach(function (h, idx) {
-        if (!h.id) {
-          h.id = "sec-" + (idx + 1);
-        }
+    headings.forEach(function (h, idx) {
+      if (!h.id) {
+        h.id = "sec-" + (idx + 1);
+      }
+      const titleText = (h.textContent || "").trim();
+      if (tocBox && tocCard && headings.length >= 2) {
         const a = document.createElement("a");
         a.href = "#" + h.id;
-        a.textContent = (h.textContent || "").trim();
+        a.textContent = titleText;
         if (h.tagName === "H3") {
           a.className = "toc-h3";
         }
         tocBox.appendChild(a);
-      });
-    } else {
-      tocCard.hidden = true;
+      }
+      const anchor = document.createElement("a");
+      anchor.href = "#" + h.id;
+      anchor.className = "heading-anchor";
+      anchor.textContent = "#";
+      anchor.title = "Ссылка на раздел";
+      h.appendChild(anchor);
+    });
+    if (tocCard) {
+      tocCard.hidden = headings.length < 2;
     }
+
+    prose.querySelectorAll(".codehilite").forEach(function (box) {
+      const codeEl = box.querySelector("pre");
+      if (!codeEl) return;
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-sm code-copy-btn";
+      copyBtn.textContent = "Копировать";
+      copyBtn.addEventListener("click", async function () {
+        const raw = codeEl.textContent || "";
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(raw);
+          }
+          copyBtn.textContent = "Скопировано ✓";
+          setTimeout(function () {
+            copyBtn.textContent = "Копировать";
+          }, 1500);
+        } catch (_err) {
+          copyBtn.textContent = "Ошибка";
+        }
+      });
+      box.appendChild(copyBtn);
+    });
+  }
+
+  const notifBadge = document.getElementById("nav-notif-badge");
+  if (notifBadge && document.body.getAttribute("data-auth") === "1") {
+    setInterval(async function () {
+      if (document.hidden) return;
+      try {
+        const resp = await fetch("/notifications/unread-count/", {
+          headers: { "Accept": "application/json" },
+          credentials: "same-origin",
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const cnt = Number(data.unread_count || 0);
+        notifBadge.textContent = String(cnt);
+        notifBadge.hidden = cnt <= 0;
+      } catch (_err) {
+        // Ignore transient poll errors
+      }
+    }, 30000);
   }
 })();

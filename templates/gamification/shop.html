@@ -103,5 +103,34 @@
       <a href="{% url 'accounts:login' %}" class="btn w-full">Войти для покупки</a>
     {% endif %}
   </article>
+
+  {% if user.is_authenticated %}
+    <section class="bento-card span-12">
+      <div class="card-kicker">WALLET // ИСТОРИЯ МОНЕТ</div>
+      <h2 class="card-title">Последние операции баланса</h2>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Сумма</th>
+              <th>Основание</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for tx in transactions %}
+              <tr>
+                <td class="mono small muted">{{ tx.created_at|date:"d.m.Y H:i" }}</td>
+                <td class="mono small fw-600">{% if tx.amount > 0 %}+{% endif %}{{ tx.amount }} ◈</td>
+                <td class="small">{{ tx.reason }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="3" class="muted small">Операций по балансу пока не было.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {% endif %}
 </div>
 {% endblock %}

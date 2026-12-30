@@ -1,6 +1,7 @@
 import json
 
 from django.contrib.auth.decorators import login_required
+from django.db import connection
 from django.db.models import Count, Q
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -19,14 +20,16 @@ from apps.gamification.models import Quest
 
 def home_view(request: HttpRequest) -> HttpResponse:
     latest_posts = (
-        Post.objects.filter(is_hidden=False)
+        Post.objects.filter(is_hidden=False, status=Post.Status.PUBLISHED)
         .select_related("author")
         .prefetch_related("tags")
         .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False)))
         .order_by("-created_at")[:6]
     )
     top_tags = (
-        Tag.objects.annotate(post_cnt=Count("posts", filter=Q(posts__is_hidden=False)))
+        Tag.objects.annotate(
+            post_cnt=Count("posts", filter=Q(posts__is_hidden=False, posts__status=Post.Status.PUBLISHED))
+        )
         .filter(post_cnt__gt=0)
         .order_by("-post_cnt", "name")[:10]
     )
@@ -45,7 +48,7 @@ def home_view(request: HttpRequest) -> HttpResponse:
 
     stats = {
         "users_count": User.objects.filter(is_banned=False).count(),
-        "posts_count": Post.objects.filter(is_hidden=False).count(),
+        "posts_count": Post.objects.filter(is_hidden=False, status=Post.Status.PUBLISHED).count(),
         "comments_count": Comment.objects.filter(is_hidden=False).count(),
         "chat_count": ChatMessage.objects.filter(is_deleted=False).count(),
     }
@@ -76,7 +79,7 @@ def _run_global_search(query: str, post_limit: int = 20):
     clean_q = query.strip()[:100]
     if clean_q:
         base_posts = (
-            Post.objects.filter(is_hidden=False)
+            Post.objects.filter(is_hidden=False, status=Post.Status.PUBLISHED)
             .select_related("author")
             .prefetch_related("tags")
             .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False), distinct=True))
@@ -89,7 +92,9 @@ def _run_global_search(query: str, post_limit: int = 20):
         tag_q = clean_q.lstrip("#")
         if tag_q:
             tags = list(
-                Tag.objects.annotate(post_cnt=Count("posts", filter=Q(posts__is_hidden=False)))
+                Tag.objects.annotate(
+                    post_cnt=Count("posts", filter=Q(posts__is_hidden=False, posts__status=Post.Status.PUBLISHED))
+                )
                 .filter(post_cnt__gt=0, name__icontains=tag_q)
                 .order_by("-post_cnt", "name")[:10]
             )
@@ -177,6 +182,16 @@ def markdown_preview_api(request: HttpRequest) -> JsonResponse:
     raw_text = str(data.get("markdown", ""))[:30000]
     safe_html = render_safe_markdown(raw_text)
     return JsonResponse({"html": safe_html})
+
+
+def healthz_view(request: HttpRequest) -> JsonResponse:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+    except Exception:
+        return JsonResponse({"status": "error", "db": "unavailable"}, status=503)
+    return JsonResponse({"status": "ok", "db": connection.vendor})
 
 
 def robots_txt(request: HttpRequest) -> HttpResponse:

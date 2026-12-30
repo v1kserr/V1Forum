@@ -27,6 +27,9 @@
         {% if post.author.active_custom_status %}
           <span class="custom-status-pill {{ post.author.active_status_color_class }}">{{ post.author.active_custom_status }}</span>
         {% endif %}
+        {% if post.status == 'draft' %}
+          <span class="mod-badge">ЧЕРНОВИК</span>
+        {% endif %}
         {% if post.is_pinned %}
           <span class="mod-badge badge-pinned">ЗАКРЕПЛЕНО</span>
         {% endif %}
@@ -58,6 +61,37 @@
         <nav id="article-toc" class="toc-list" aria-label="Оглавление статьи"></nav>
       </aside>
     </div>
+
+    {% if series_posts %}
+      <div class="bento-card bento-card-alt mt-12">
+        <div class="card-kicker">
+          <span>ЦИКЛ СТАТЕЙ // {{ post.series_name }}</span>
+          <span>Частей: {{ series_posts|length }}</span>
+        </div>
+        <div class="series-list">
+          {% for sp in series_posts %}
+            <a href="{{ sp.get_absolute_url }}" class="series-item {% if sp.pk == post.pk %}active{% endif %}">
+              <span class="mono small">#{{ sp.series_order }}</span>
+              <span>{{ sp.title }}</span>
+            </a>
+          {% endfor %}
+        </div>
+        {% if prev_in_series or next_in_series %}
+          <div class="row-between mt-6">
+            <div>
+              {% if prev_in_series %}
+                <a href="{{ prev_in_series.get_absolute_url }}" class="btn btn-sm">← {{ prev_in_series.title|truncatechars:40 }}</a>
+              {% endif %}
+            </div>
+            <div>
+              {% if next_in_series %}
+                <a href="{{ next_in_series.get_absolute_url }}" class="btn btn-sm">{{ next_in_series.title|truncatechars:40 }} →</a>
+              {% endif %}
+            </div>
+          </div>
+        {% endif %}
+      </div>
+    {% endif %}
 
     {% if poll_data %}
       <div class="poll-box mt-12">
@@ -137,6 +171,22 @@
 
       {% if user.is_authenticated and user.pk == post.author_id or user.is_authenticated and user.is_moderator_or_admin %}
         <div class="row-gap">
+          {% if user.is_moderator_or_admin %}
+            <form method="post" action="{% url 'moderation:toggle_post_creator' post.pk %}" class="inline-form">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{{ post.get_absolute_url }}">
+              <button type="submit" class="btn btn-sm {% if post.is_from_creator %}btn-primary{% endif %}">
+                {% if post.is_from_creator %}Убрать «От создателя»{% else %}От создателя{% endif %}
+              </button>
+            </form>
+            <form method="post" action="{% url 'moderation:toggle_post_pin' post.pk %}" class="inline-form">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{{ post.get_absolute_url }}">
+              <button type="submit" class="btn btn-sm {% if post.is_pinned %}btn-primary{% endif %}">
+                {% if post.is_pinned %}Открепить в ленте{% else %}Закрепить в ленте{% endif %}
+              </button>
+            </form>
+          {% endif %}
           <a href="{% url 'blog:edit' post.slug %}" class="btn btn-sm">Редактировать</a>
           <form method="post" action="{% url 'blog:delete' post.slug %}" data-confirm="Удалить статью безвозвратно?" class="inline-form">
             {% csrf_token %}

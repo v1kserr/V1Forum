@@ -94,6 +94,7 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         raw_text = str(payload.get("text", "")).strip()
         raw_code = str(payload.get("code_snippet", "")).strip("\n\r")
         code_lang = str(payload.get("code_language", "plaintext")).strip().lower()
+        reply_to_id = payload.get("reply_to_id")
 
         if len(raw_text) > self.MAX_TEXT_LEN:
             await self._send_error(f"Текст сообщения не должен превышать {self.MAX_TEXT_LEN} символов.")
@@ -112,7 +113,7 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
             await self._send_error(spam_err)
             return
 
-        serialized = await self._create_message(user.pk, self.room, raw_text, raw_code, code_lang)
+        serialized = await self._create_message(user.pk, self.room, raw_text, raw_code, code_lang, reply_to_id)
         await self.channel_layer.group_send(
             self.group_name,
             {
@@ -202,15 +203,36 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
         return check_content_for_spam(user, text, context="chat")
 
     @database_sync_to_async
-    def _create_message(self, user_id: int, room: str, text: str, code_snippet: str, code_language: str) -> Dict[str, Any]:
+    def _create_message(
+        self,
+        user_id: int,
+        room: str,
+        text: str,
+        code_snippet: str,
+        code_language: str,
+        reply_to_id: Any = None,
+    ) -> Dict[str, Any]:
         from apps.accounts.models import User
         from apps.gamification.services import QuestEngine
         from apps.notifications.services import NotificationService
 
         user = User.objects.get(pk=user_id)
+        reply_obj = None
+        if reply_to_id is not None:
+            try:
+                rid = int(reply_to_id)
+                reply_obj = (
+                    ChatMessage.objects.select_related("author")
+                    .filter(pk=rid, room=room, is_deleted=False)
+                    .first()
+                )
+            except (TypeError, ValueError):
+                reply_obj = None
+
         msg = ChatMessage.objects.create(
             room=room,
             author=user,
+            reply_to=reply_obj,
             text=text,
             code_snippet=code_snippet,
             code_language=code_language,
@@ -223,24 +245,7 @@ class GlobalChatConsumer(AsyncWebsocketConsumer):
                 url=f"/chat/?room={room}",
                 context_label=f"в канале #{room}",
             )
-        local_dt = timezone.localtime(msg.created_at)
-        return {
-            "id": msg.id,
-            "room": msg.room,
-            "username": user.username,
-            "avatar_url": user.effective_avatar_url,
-            "role": user.role,
-            "is_mod": user.is_moderator_or_admin,
-            "is_premium": user.is_premium_active,
-            "badge": user.active_badge_label,
-            "custom_status": user.active_custom_status,
-            "status_color_class": user.active_status_color_class,
-            "highlight_class": user.active_highlight_class,
-            "text": msg.text,
-            "code_html": msg.code_html,
-            "code_language": msg.code_language if msg.code_html else "",
-            "created_at": local_dt.strftime("%H:%M"),
-        }
+        return msg.to_payload()
 
     @database_sync_to_async
     def _soft_delete_message(self, user_id: int, room: str, msg_id: int) -> bool:

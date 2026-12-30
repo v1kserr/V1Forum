@@ -705,6 +705,19 @@ class WebSocketChatTests(TransactionTestCase):
             self.assertEqual(response["data"]["username"], "ws_tester")
             self.assertEqual(response["data"]["text"], "Привет <script>alert(1)</script>")
             self.assertIn("codehilite", response["data"]["code_html"])
+
+            first_id = response["data"]["id"]
+            await communicator.send_json_to(
+                {
+                    "action": "message",
+                    "text": "Ответ в ветке",
+                    "reply_to_id": first_id,
+                }
+            )
+            reply_resp = await communicator.receive_json_from()
+            self.assertEqual(reply_resp["type"], "message")
+            self.assertEqual(reply_resp["data"]["reply_to"]["id"], first_id)
+            self.assertEqual(reply_resp["data"]["reply_to"]["username"], "ws_tester")
             await communicator.disconnect()
 
             sec_comm = WebsocketCommunicator(
@@ -962,3 +975,109 @@ class PlatformUpgradeTests(TestCase):
         self.assertEqual(pg_url["default"]["PORT"], "5433")
         self.assertEqual(pg_url["default"]["NAME"], "forumdb")
         self.assertEqual(pg_url["default"]["OPTIONS"]["sslmode"], "require")
+
+    def test_creator_and_pin_flags_in_post_form_and_detail_redirect(self) -> None:
+        self.client.force_login(self.alice)
+        self.client.post(
+            reverse("blog:create"),
+            {
+                "title": "Пост обычного пользователя",
+                "article_type": Post.ArticleType.DISCUSSION,
+                "body_markdown": "Достаточно длинный текст статьи для проверки.",
+                "is_from_creator": "on",
+                "is_pinned": "on",
+            },
+        )
+        alice_post = Post.objects.get(author=self.alice, title="Пост обычного пользователя")
+        self.assertFalse(alice_post.is_from_creator)
+        self.assertFalse(alice_post.is_pinned)
+
+        self.client.force_login(self.admin)
+        create_resp = self.client.post(
+            reverse("blog:create"),
+            {
+                "title": "Пост сразу от создателя",
+                "article_type": Post.ArticleType.TUTORIAL,
+                "body_markdown": "Подробная статья администратора с галочками.",
+                "is_from_creator": "on",
+                "is_pinned": "on",
+            },
+        )
+        self.assertEqual(create_resp.status_code, 302)
+        admin_post = Post.objects.get(author=self.admin, title="Пост сразу от создателя")
+        self.assertTrue(admin_post.is_from_creator)
+        self.assertTrue(admin_post.is_pinned)
+
+        toggle_resp = self.client.post(
+            reverse("moderation:toggle_post_creator", args=[admin_post.pk]),
+            {"next": admin_post.get_absolute_url()},
+        )
+        self.assertRedirects(toggle_resp, admin_post.get_absolute_url())
+        admin_post.refresh_from_db()
+        self.assertFalse(admin_post.is_from_creator)
+
+    def test_drafts_series_wallet_healthz_notifications_and_chat_history(self) -> None:
+        self.client.force_login(self.alice)
+        self.client.post(
+            reverse("blog:create"),
+            {
+                "title": "Черновик новой заметки",
+                "status": Post.Status.DRAFT,
+                "article_type": Post.ArticleType.TUTORIAL,
+                "body_markdown": "Текст черновика длиной более двадцати символов.",
+            },
+        )
+        draft_post = Post.objects.get(author=self.alice, title="Черновик новой заметки")
+        self.assertEqual(draft_post.status, Post.Status.DRAFT)
+        self.assertNotContains(self.client.get(reverse("blog:list")), draft_post.title)
+        self.assertContains(self.client.get(reverse("blog:list"), {"drafts": "1"}), draft_post.title)
+        self.assertContains(self.client.get(draft_post.get_absolute_url()), "ЧЕРНОВИК")
+
+        self.client.force_login(self.bob)
+        self.assertEqual(self.client.get(draft_post.get_absolute_url()).status_code, 403)
+        self.assertNotContains(self.client.get(reverse("rss_feed")), draft_post.title)
+
+        part1 = Post.objects.create(
+            author=self.alice,
+            title="Цикл Wi-Fi: Часть 1",
+            body_markdown="## Раздел 1\n\nПервая часть цикла про Wi-Fi.",
+            series_name="Wi-Fi Lab",
+            series_order=1,
+        )
+        part2 = Post.objects.create(
+            author=self.alice,
+            title="Цикл Wi-Fi: Часть 2",
+            body_markdown="## Раздел 2\n\nВторая часть цикла про Wi-Fi.",
+            series_name="Wi-Fi Lab",
+            series_order=2,
+        )
+        part1_resp = self.client.get(part1.get_absolute_url())
+        self.assertContains(part1_resp, "ЦИКЛ СТАТЕЙ // Wi-Fi Lab")
+        self.assertContains(part1_resp, part2.title)
+
+        from apps.gamification.models import CoinTransaction
+
+        CoinTransaction.objects.create(user=self.bob, amount=42, reason="Бонус за тест")
+        shop_resp = self.client.get(reverse("gamification:shop"))
+        self.assertContains(shop_resp, "Бонус за тест")
+
+        Notification.objects.create(recipient=self.bob, actor=self.alice, notif_type=Notification.NotifType.SYSTEM, title="Тест уведомления")
+        notif_json = self.client.get(reverse("notifications:unread_count")).json()
+        self.assertGreaterEqual(notif_json["unread_count"], 1)
+
+        health_resp = self.client.get(reverse("core:healthz"))
+        self.assertEqual(health_resp.status_code, 200)
+        self.assertEqual(health_resp.json()["status"], "ok")
+
+        with override_settings(DEBUG=False, ALLOWED_HOSTS=["testserver"]):
+            not_found = self.client.get("/nonexistent-page-xyz/")
+            self.assertEqual(not_found.status_code, 404)
+            self.assertContains(not_found, "Страница не найдена", status_code=404)
+
+        m1 = ChatMessage.objects.create(room=ChatMessage.Room.GENERAL, author=self.alice, text="Старое сообщение")
+        m2 = ChatMessage.objects.create(room=ChatMessage.Room.GENERAL, author=self.bob, reply_to=m1, text="Ответ на старое")
+        hist = self.client.get(reverse("chat:history"), {"room": "general", "before_id": m2.id})
+        self.assertEqual(hist.status_code, 200)
+        hist_data = hist.json()
+        self.assertEqual(len(hist_data["messages"]), 1)
+        self.assertEqual(hist_data["messages"][0]["id"], m1.id)

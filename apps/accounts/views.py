@@ -321,13 +321,13 @@ def profile_view(request: HttpRequest, username: str) -> HttpResponse:
     bookmarks = []
     if can_view_full:
         posts = (
-            Post.objects.filter(author=profile_user, is_hidden=False)
+            Post.objects.filter(author=profile_user, is_hidden=False, status=Post.Status.PUBLISHED)
             .select_related("author")
             .prefetch_related("tags")
             .order_by("-created_at")[:20]
         )
         comments_count = Comment.objects.filter(author=profile_user, is_hidden=False).count()
-        posts_count = Post.objects.filter(author=profile_user, is_hidden=False).count()
+        posts_count = Post.objects.filter(author=profile_user, is_hidden=False, status=Post.Status.PUBLISHED).count()
         if is_own_profile:
             bookmarks = (
                 PostBookmark.objects.filter(user=profile_user, post__is_hidden=False)

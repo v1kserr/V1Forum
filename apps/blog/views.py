@@ -36,9 +36,11 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
     sort = request.GET.get("sort", "new").strip().lower()
     bookmarked_only = request.GET.get("bookmarked", "") == "1" and request.user.is_authenticated
     following_only = request.GET.get("following", "") == "1" and request.user.is_authenticated
+    drafts_only = request.GET.get("drafts", "") == "1" and request.user.is_authenticated
 
+    base_filter = Q(is_hidden=False, author=request.user, status=Post.Status.DRAFT) if drafts_only else Q(is_hidden=False, status=Post.Status.PUBLISHED)
     posts_qs = (
-        Post.objects.filter(is_hidden=False)
+        Post.objects.filter(base_filter)
         .select_related("author")
         .prefetch_related("tags")
         .annotate(comments_total=Count("comments", filter=Q(comments__is_hidden=False), distinct=True))
@@ -106,12 +108,19 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
     paginator = Paginator(posts_qs, 12)
     page_obj = paginator.get_page(request.GET.get("page"))
     popular_tags = (
-        Tag.objects.annotate(post_cnt=Count("posts", filter=Q(posts__is_hidden=False)))
+        Tag.objects.annotate(
+            post_cnt=Count("posts", filter=Q(posts__is_hidden=False, posts__status=Post.Status.PUBLISHED))
+        )
         .filter(post_cnt__gt=0)
         .order_by("-post_cnt", "name")[:15]
     )
     active_authors = (
-        User.objects.filter(is_banned=False, is_profile_private=False, posts__is_hidden=False)
+        User.objects.filter(
+            is_banned=False,
+            is_profile_private=False,
+            posts__is_hidden=False,
+            posts__status=Post.Status.PUBLISHED,
+        )
         .distinct()
         .order_by("username")[:30]
     )
@@ -134,7 +143,10 @@ def post_list_view(request: HttpRequest) -> HttpResponse:
             "sort": sort,
             "bookmarked_only": bookmarked_only,
             "following_only": following_only,
-            "noindex": bool(query or bookmarked_only or following_only or author_filter or date_from_raw or date_to_raw),
+            "drafts_only": drafts_only,
+            "noindex": bool(
+                query or bookmarked_only or following_only or drafts_only or author_filter or date_from_raw or date_to_raw
+            ),
         },
     )
 
@@ -146,9 +158,14 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
     )
     if post.is_hidden and not (request.user.is_authenticated and request.user.is_moderator_or_admin):
         raise PermissionDenied("Публикация скрыта модератором.")
+    if post.status == Post.Status.DRAFT and not (
+        request.user.is_authenticated and (request.user.pk == post.author_id or request.user.is_moderator_or_admin)
+    ):
+        raise PermissionDenied("Черновик ещё не опубликован.")
 
-    Post.objects.filter(pk=post.pk).update(views_count=F("views_count") + 1)
-    post.views_count += 1
+    if post.status == Post.Status.PUBLISHED:
+        Post.objects.filter(pk=post.pk).update(views_count=F("views_count") + 1)
+        post.views_count += 1
 
     comments = list(
         Comment.objects.filter(post=post, is_hidden=False)
@@ -219,6 +236,29 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
     }
     json_ld = json.dumps(json_ld_obj, ensure_ascii=False).replace("</", "<\\/")
 
+    series_posts = []
+    prev_in_series = None
+    next_in_series = None
+    if post.series_name and post.status == Post.Status.PUBLISHED:
+        series_posts = list(
+            Post.objects.filter(
+                author=post.author,
+                series_name=post.series_name,
+                is_hidden=False,
+                status=Post.Status.PUBLISHED,
+            ).order_by("series_order", "created_at")
+        )
+        if len(series_posts) > 1:
+            for idx, sp in enumerate(series_posts):
+                if sp.pk == post.pk:
+                    if idx > 0:
+                        prev_in_series = series_posts[idx - 1]
+                    if idx + 1 < len(series_posts):
+                        next_in_series = series_posts[idx + 1]
+                    break
+        else:
+            series_posts = []
+
     return render(
         request,
         "blog/post_detail.html",
@@ -231,6 +271,9 @@ def post_detail_view(request: HttpRequest, slug: str) -> HttpResponse:
             "user_liked": user_liked,
             "user_bookmarked": user_bookmarked,
             "poll_data": poll_data,
+            "series_posts": series_posts,
+            "prev_in_series": prev_in_series,
+            "next_in_series": next_in_series,
             "json_ld": json_ld,
             "post_canonical_url": post_url,
         },
@@ -245,7 +288,7 @@ def post_create_view(request: HttpRequest) -> HttpResponse:
             return render(
                 request,
                 "blog/post_form.html",
-                {"form": PostForm(request.POST), "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
+                {"form": PostForm(request.POST, user=request.user), "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
                 status=400,
             )
 
@@ -255,11 +298,11 @@ def post_create_view(request: HttpRequest) -> HttpResponse:
             return render(
                 request,
                 "blog/post_form.html",
-                {"form": PostForm(request.POST), "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
+                {"form": PostForm(request.POST, user=request.user), "is_edit": False, "code_languages": ALLOWED_CODE_LANGUAGES},
                 status=429,
             )
 
-        form = PostForm(request.POST)
+        form = PostForm(request.POST, user=request.user)
         if form.is_valid():
             combined_text = f"{form.cleaned_data['title']} {form.cleaned_data['body_markdown']}"
             spam_ok, spam_err = check_content_for_spam(request.user, combined_text, context="post")
@@ -277,19 +320,22 @@ def post_create_view(request: HttpRequest) -> HttpResponse:
             post.save()
             form.save_tags(post)
             form.save_poll(post)
-            rewarded = QuestEngine.record_event(request.user, "create_post")
-            NotificationService.notify_mentions(
-                actor=request.user,
-                text=post.body_markdown,
-                url=post.get_absolute_url(),
-                context_label=f"в статье «{post.title[:50]}»",
-            )
-            messages.success(request, "Статья опубликована.")
-            for q_msg in rewarded:
-                messages.success(request, q_msg)
+            if post.status == Post.Status.PUBLISHED:
+                rewarded = QuestEngine.record_event(request.user, "create_post")
+                NotificationService.notify_mentions(
+                    actor=request.user,
+                    text=post.body_markdown,
+                    url=post.get_absolute_url(),
+                    context_label=f"в статье «{post.title[:50]}»",
+                )
+                messages.success(request, "Статья опубликована.")
+                for q_msg in rewarded:
+                    messages.success(request, q_msg)
+            else:
+                messages.success(request, "Черновик сохранён.")
             return redirect("blog:detail", slug=post.slug)
     else:
-        form = PostForm()
+        form = PostForm(user=request.user)
 
     return render(
         request,
@@ -305,7 +351,8 @@ def post_edit_view(request: HttpRequest, slug: str) -> HttpResponse:
         raise PermissionDenied("Нет прав на редактирование этой статьи.")
 
     if request.method == "POST":
-        form = PostForm(request.POST, instance=post)
+        was_draft = post.status == Post.Status.DRAFT
+        form = PostForm(request.POST, instance=post, user=request.user)
         if form.is_valid():
             combined_text = f"{form.cleaned_data['title']} {form.cleaned_data['body_markdown']}"
             spam_ok, spam_err = check_content_for_spam(request.user, combined_text, context="post")
@@ -319,11 +366,21 @@ def post_edit_view(request: HttpRequest, slug: str) -> HttpResponse:
                 )
             updated_post = form.save()
             form.save_tags(updated_post)
+            if was_draft and updated_post.status == Post.Status.PUBLISHED:
+                rewarded = QuestEngine.record_event(request.user, "create_post")
+                NotificationService.notify_mentions(
+                    actor=request.user,
+                    text=updated_post.body_markdown,
+                    url=updated_post.get_absolute_url(),
+                    context_label=f"в статье «{updated_post.title[:50]}»",
+                )
+                for q_msg in rewarded:
+                    messages.success(request, q_msg)
             messages.success(request, "Статья обновлена.")
             return redirect("blog:detail", slug=updated_post.slug)
     else:
         existing_tags = ", ".join(post.tags.values_list("name", flat=True))
-        form = PostForm(instance=post, initial={"tags_input": existing_tags})
+        form = PostForm(instance=post, initial={"tags_input": existing_tags}, user=request.user)
 
     return render(
         request,

@@ -9,11 +9,38 @@
   const errorEl = document.getElementById("chat-error-box");
   const toggleCodeBtn = document.getElementById("chat-toggle-code");
   const codePanel = document.getElementById("chat-code-panel");
+  const loadOlderBtn = document.getElementById("chat-load-older");
+  const historyBar = document.getElementById("chat-history-bar");
+  const replyBar = document.getElementById("chat-reply-bar");
+  const replyLabel = document.getElementById("chat-reply-label");
+  const replyCancel = document.getElementById("chat-reply-cancel");
   if (!chatLog) return;
 
   const currentUser = chatLog.getAttribute("data-current-user") || "";
   const isMod = chatLog.getAttribute("data-is-mod") === "1";
   const activeRoom = chatLog.getAttribute("data-chat-room") || "general";
+  const historyUrl = chatLog.getAttribute("data-history-url") || "/chat/history/";
+  let activeReplyId = null;
+
+  function setReplyTarget(id, username, previewText) {
+    activeReplyId = id ? Number(id) : null;
+    if (!replyBar || !replyLabel) return;
+    if (!activeReplyId) {
+      replyBar.hidden = true;
+      replyLabel.textContent = "";
+      return;
+    }
+    replyLabel.textContent = "Ответ @" + username + ": " + previewText;
+    replyBar.hidden = false;
+    const textInput = document.getElementById("chat-text-input");
+    if (textInput) textInput.focus();
+  }
+
+  if (replyCancel) {
+    replyCancel.addEventListener("click", function () {
+      setReplyTarget(null, "", "");
+    });
+  }
 
   if (toggleCodeBtn && codePanel) {
     toggleCodeBtn.addEventListener("click", function () {
@@ -48,7 +75,8 @@
     return badge;
   }
 
-  function renderChatItem(msg) {
+  function renderChatItem(msg, opts) {
+    const prepend = Boolean(opts && opts.prepend);
     const isOwn = Boolean(currentUser && currentUser === msg.username);
     const row = document.createElement("div");
     row.className = "chat-msg" + (isOwn ? " chat-msg-own" : "");
@@ -100,6 +128,18 @@
     timeSpan.textContent = msg.created_at;
     right.appendChild(timeSpan);
 
+    if (currentUser) {
+      const repMsgBtn = document.createElement("button");
+      repMsgBtn.type = "button";
+      repMsgBtn.className = "btn btn-sm";
+      repMsgBtn.textContent = "↩";
+      repMsgBtn.title = "Ответить";
+      repMsgBtn.addEventListener("click", function () {
+        setReplyTarget(msg.id, msg.username, (msg.text || "[Фрагмент кода]").slice(0, 70));
+      });
+      right.appendChild(repMsgBtn);
+    }
+
     if (isMod || isOwn) {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -144,6 +184,20 @@
     head.appendChild(right);
     bubble.appendChild(head);
 
+    if (msg.reply_to && msg.reply_to.username) {
+      const replyBox = document.createElement("div");
+      replyBox.className = "chat-reply-preview";
+      const replyUser = document.createElement("span");
+      replyUser.className = "mono small fw-600";
+      replyUser.textContent = "@" + msg.reply_to.username + ": ";
+      const replyTxt = document.createElement("span");
+      replyTxt.className = "small muted";
+      replyTxt.textContent = msg.reply_to.excerpt || "";
+      replyBox.appendChild(replyUser);
+      replyBox.appendChild(replyTxt);
+      bubble.appendChild(replyBox);
+    }
+
     if (msg.text) {
       const textDiv = document.createElement("div");
       textDiv.className = "chat-item-text";
@@ -163,8 +217,55 @@
     }
 
     row.appendChild(bubble);
-    chatLog.appendChild(row);
-    scrollToBottom();
+    if (prepend) {
+      if (historyBar && historyBar.parentNode === chatLog) {
+        historyBar.insertAdjacentElement("afterend", row);
+      } else {
+        chatLog.prepend(row);
+      }
+    } else {
+      chatLog.appendChild(row);
+      scrollToBottom();
+    }
+  }
+
+  chatLog.querySelectorAll("[data-reply-id]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setReplyTarget(
+        btn.getAttribute("data-reply-id"),
+        btn.getAttribute("data-reply-user") || "",
+        btn.getAttribute("data-reply-text") || ""
+      );
+    });
+  });
+
+  if (loadOlderBtn) {
+    loadOlderBtn.addEventListener("click", async function () {
+      const firstMsg = chatLog.querySelector("[data-msg-id]");
+      const beforeId = firstMsg ? firstMsg.getAttribute("data-msg-id") : "0";
+      loadOlderBtn.disabled = true;
+      try {
+        const resp = await fetch(
+          historyUrl + "?room=" + encodeURIComponent(activeRoom) + "&before_id=" + encodeURIComponent(beforeId),
+          { headers: { "Accept": "application/json" }, credentials: "same-origin" }
+        );
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const prevHeight = chatLog.scrollHeight;
+        const items = Array.isArray(data.messages) ? data.messages : [];
+        for (let i = items.length - 1; i >= 0; i -= 1) {
+          if (!chatLog.querySelector('[data-msg-id="' + String(items[i].id) + '"]')) {
+            renderChatItem(items[i], { prepend: true });
+          }
+        }
+        chatLog.scrollTop = chatLog.scrollHeight - prevHeight;
+        if (!data.has_more && historyBar) {
+          historyBar.remove();
+        }
+      } finally {
+        loadOlderBtn.disabled = false;
+      }
+    });
   }
 
   chatLog.querySelectorAll("[data-ws-delete-id]").forEach(function (btn) {
@@ -266,11 +367,13 @@
           text: textVal,
           code_snippet: codeVal,
           code_language: langVal,
+          reply_to_id: activeReplyId,
         })
       );
 
       if (textInput) textInput.value = "";
       if (codeInput) codeInput.value = "";
+      setReplyTarget(null, "", "");
       if (codePanel && !codePanel.hidden) {
         codePanel.hidden = true;
         if (toggleCodeBtn) toggleCodeBtn.classList.remove("btn-primary");

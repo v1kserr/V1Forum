@@ -10,11 +10,24 @@ TAG_PATTERN = re.compile(r"^[a-zA-Z0-9а-яА-ЯёЁ_+\-#.]{2,24}$")
 
 
 class PostForm(forms.ModelForm):
+    status = forms.ChoiceField(
+        required=False,
+        choices=Post.Status.choices,
+        initial=Post.Status.PUBLISHED,
+        label="Статус",
+    )
     article_type = forms.ChoiceField(
         required=False,
         choices=Post.ArticleType.choices,
         initial=Post.ArticleType.DISCUSSION,
         label="Тип публикации",
+    )
+    series_order = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=999,
+        initial=1,
+        label="Номер в серии",
     )
     tags_input = forms.CharField(
         required=False,
@@ -42,14 +55,18 @@ class PostForm(forms.ModelForm):
 
     class Meta:
         model = Post
-        fields = ("title", "article_type", "body_markdown")
+        fields = ("title", "status", "article_type", "series_name", "series_order", "body_markdown")
         labels = {
             "title": "Заголовок статьи",
+            "status": "Статус",
             "article_type": "Тип публикации",
+            "series_name": "Цикл / серия (необязательно)",
+            "series_order": "Порядок в серии",
             "body_markdown": "Текст в формате Markdown",
         }
         widgets = {
             "title": forms.TextInput(attrs={"maxlength": 160, "placeholder": "Например: Защита Django 5 от XSS и CSRF"}),
+            "series_name": forms.TextInput(attrs={"maxlength": 120, "placeholder": "Например: Безопасность Wi-Fi"}),
             "body_markdown": forms.Textarea(
                 attrs={
                     "rows": 14,
@@ -71,8 +88,17 @@ class PostForm(forms.ModelForm):
             raise forms.ValidationError("Текст статьи должен содержать минимум 20 символов.")
         return body
 
+    def clean_status(self) -> str:
+        return self.cleaned_data.get("status") or Post.Status.PUBLISHED
+
     def clean_article_type(self) -> str:
         return self.cleaned_data.get("article_type") or Post.ArticleType.DISCUSSION
+
+    def clean_series_name(self) -> str:
+        return (self.cleaned_data.get("series_name") or "").strip()
+
+    def clean_series_order(self) -> int:
+        return self.cleaned_data.get("series_order") or 1
 
     def clean_tags_input(self) -> List[str]:
         raw = self.cleaned_data.get("tags_input", "")
@@ -109,6 +135,30 @@ class PostForm(forms.ModelForm):
         cleaned["poll_question"] = q
         cleaned["parsed_poll_options"] = opts
         return cleaned
+
+    def __init__(self, *args, user=None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._can_mark_staff_flags = bool(user is not None and user.is_authenticated and user.is_moderator_or_admin)
+        if self._can_mark_staff_flags:
+            self.fields["is_from_creator"] = forms.BooleanField(
+                required=False,
+                initial=bool(self.instance.pk and self.instance.is_from_creator),
+                label="Отметить как «От создателя»",
+            )
+            self.fields["is_pinned"] = forms.BooleanField(
+                required=False,
+                initial=bool(self.instance.pk and self.instance.is_pinned),
+                label="Закрепить статью вверху списка",
+            )
+
+    def save(self, commit: bool = True) -> Post:
+        post = super().save(commit=False)
+        if self._can_mark_staff_flags:
+            post.is_from_creator = bool(self.cleaned_data.get("is_from_creator"))
+            post.is_pinned = bool(self.cleaned_data.get("is_pinned"))
+        if commit:
+            post.save()
+        return post
 
     def save_tags(self, post: Post) -> None:
         tag_names = self.cleaned_data.get("tags_input", [])

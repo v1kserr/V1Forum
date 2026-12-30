@@ -48,6 +48,10 @@ class Post(models.Model):
         NEWS = "news", "Новости"
         CASE = "case", "Разборы"
 
+    class Status(models.TextChoices):
+        PUBLISHED = "published", "Опубликовано"
+        DRAFT = "draft", "Черновик"
+
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -55,12 +59,20 @@ class Post(models.Model):
     )
     title = models.CharField(max_length=160)
     slug = models.SlugField(max_length=180, unique=True, blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=Status.choices,
+        default=Status.PUBLISHED,
+        db_index=True,
+    )
     article_type = models.CharField(
         max_length=16,
         choices=ArticleType.choices,
         default=ArticleType.DISCUSSION,
         db_index=True,
     )
+    series_name = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    series_order = models.PositiveSmallIntegerField(default=1)
     is_pinned = models.BooleanField(default=False, db_index=True)
     is_from_creator = models.BooleanField(default=False, db_index=True)
     body_markdown = models.TextField(max_length=30000)

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block title %}403 Доступ запрещён — v1forum{% endblock %}
+{% block meta_robots %}noindex, nofollow{% endblock %}
+
+{% block content %}
+<div class="bento-grid">
+  <section class="bento-card bento-card-alt span-12">
+    <div class="card-kicker">HTTP 403 // FORBIDDEN</div>
+    <h1 class="hero-title">Доступ к этому разделу ограничен</h1>
+    <p class="muted">
+      У вашего аккаунта недостаточно прав для просмотра этой страницы или публикации.
+    </p>
+    <div class="row-gap">
+      <a href="{% url 'core:home' %}" class="btn btn-primary">На главную</a>
+      <a href="{% url 'blog:list' %}" class="btn">К статьям</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

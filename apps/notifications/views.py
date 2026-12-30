@@ -1,5 +1,5 @@
 from django.contrib.auth.decorators import login_required
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -41,3 +41,9 @@ def mark_read_view(request: HttpRequest, notif_id: int) -> HttpResponse:
 def mark_all_read_view(request: HttpRequest) -> HttpResponse:
     Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
     return redirect("notifications:list")
+
+
+@login_required
+def unread_count_api(request: HttpRequest) -> JsonResponse:
+    count = Notification.objects.filter(recipient=request.user, is_read=False).count()
+    return JsonResponse({"unread_count": count})

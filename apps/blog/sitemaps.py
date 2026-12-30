@@ -21,7 +21,7 @@ class PostSitemap(Sitemap):
     priority = 0.9
 
     def items(self):
-        return Post.objects.filter(is_hidden=False).order_by("-updated_at")
+        return Post.objects.filter(is_hidden=False, status=Post.Status.PUBLISHED).order_by("-updated_at")
 
     def lastmod(self, obj: Post):
         return obj.updated_at
@@ -33,7 +33,9 @@ class TagSitemap(Sitemap):
 
     def items(self):
         return (
-            Tag.objects.annotate(post_cnt=Count("posts", filter=Q(posts__is_hidden=False)))
+            Tag.objects.annotate(
+                post_cnt=Count("posts", filter=Q(posts__is_hidden=False, posts__status=Post.Status.PUBLISHED))
+            )
             .filter(post_cnt__gt=0)
             .order_by("-post_cnt", "name")
         )

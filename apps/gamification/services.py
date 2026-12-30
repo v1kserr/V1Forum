@@ -140,7 +140,11 @@ class ShopService:
             if locked_user.coins < PROMOTE_POST_COST:
                 return False, f"Недостаточно монет. Нужно {PROMOTE_POST_COST}, доступно {locked_user.coins}."
 
-            post = Post.objects.select_for_update().filter(pk=post_id, author=locked_user, is_hidden=False).first()
+            post = (
+                Post.objects.select_for_update()
+                .filter(pk=post_id, author=locked_user, is_hidden=False, status=Post.Status.PUBLISHED)
+                .first()
+            )
             if not post:
                 return False, "Статья не найдена или не принадлежит вам."
 

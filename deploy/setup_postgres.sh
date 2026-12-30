@@ -41,7 +41,8 @@ SQL
 DUMP_FILE=""
 if [[ -f "${PROJECT_DIR}/db.sqlite3" ]] && ! grep -q '^POSTGRES_DB=' "$ENV_FILE" 2>/dev/null; then
   DUMP_FILE="$(mktemp /tmp/v1forum_sqlite_XXXXXX.json)"
-  (cd "$PROJECT_DIR" && "$VENV_PY" manage.py dumpdata --natural-foreign --natural-primary -e contenttypes -e auth.Permission -e admin.LogEntry -o "$DUMP_FILE")
+  (cd "$PROJECT_DIR" && "$VENV_PY" manage.py migrate --noinput)
+  (cd "$PROJECT_DIR" && "$VENV_PY" manage.py dumpdata --natural-foreign --natural-primary -e contenttypes -e auth.Permission -e admin.LogEntry -e sessions.Session -o "$DUMP_FILE")
 fi
 
 "$VENV_PY" - "$ENV_FILE" "$DB_NAME" "$DB_USER" "$DB_PASS" "$DB_HOST" "$DB_PORT" <<'PY'

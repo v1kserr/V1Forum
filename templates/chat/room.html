@@ -34,9 +34,15 @@
       id="chat-log"
       class="chat-log"
       data-chat-room="{{ active_room }}"
+      data-history-url="{% url 'chat:history' %}"
       data-current-user="{% if user.is_authenticated %}{{ user.username }}{% endif %}"
       data-is-mod="{% if user.is_authenticated and user.is_moderator_or_admin %}1{% else %}0{% endif %}"
     >
+      {% if has_more_history %}
+        <div id="chat-history-bar" class="chat-history-bar">
+          <button type="button" id="chat-load-older" class="btn btn-sm">Загрузить ранние сообщения</button>
+        </div>
+      {% endif %}
       {% for msg in chat_messages %}
         <div class="chat-msg {% if user.is_authenticated and user.pk == msg.author_id %}chat-msg-own{% endif %}" data-msg-id="{{ msg.id }}">
           {% if msg.author.effective_avatar_url %}
@@ -61,6 +67,16 @@
               </div>
               <div class="row-gap">
                 <span class="mono small muted">{{ msg.created_at|date:"H:i" }}</span>
+                {% if user.is_authenticated %}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-reply-id="{{ msg.id }}"
+                    data-reply-user="{{ msg.author.username }}"
+                    data-reply-text="{{ msg.text|default:'[Фрагмент кода]'|truncatechars:70 }}"
+                    title="Ответить"
+                  >↩</button>
+                {% endif %}
                 {% if user.is_authenticated and user.is_moderator_or_admin or user.is_authenticated and user.pk == msg.author_id %}
                   <button type="button" class="btn btn-sm btn-danger" data-ws-delete-id="{{ msg.id }}" title="Удалить">×</button>
                 {% elif user.is_authenticated %}
@@ -68,6 +84,13 @@
                 {% endif %}
               </div>
             </div>
+
+            {% if msg.reply_to and not msg.reply_to.is_deleted %}
+              <div class="chat-reply-preview">
+                <span class="mono small fw-600">@{{ msg.reply_to.author.username }}:</span>
+                <span class="small muted">{{ msg.reply_to.text|default:"[Фрагмент кода]"|truncatechars:80 }}</span>
+              </div>
+            {% endif %}
 
             {% if msg.text %}
               <div class="chat-item-text">{{ msg.text }}</div>
@@ -88,6 +111,10 @@
 
     {% if user.is_authenticated %}
       <form id="chat-form" class="chat-composer">
+        <div id="chat-reply-bar" class="chat-reply-bar" hidden>
+          <span id="chat-reply-label" class="small mono"></span>
+          <button type="button" id="chat-reply-cancel" class="btn btn-sm">Отмена</button>
+        </div>
         <div class="chat-composer-row">
           <input type="text" id="chat-text-input" maxlength="1500" placeholder="Написать сообщение в общий чат...">
           <button type="button" id="chat-toggle-code" class="btn">+ Код</button>

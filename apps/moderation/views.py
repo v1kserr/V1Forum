@@ -706,6 +706,15 @@ def manage_banner_view(request: HttpRequest) -> HttpResponse:
     return redirect("moderation:panel")
 
 
+def _safe_panel_next(request: HttpRequest) -> str:
+    next_url = request.POST.get("next", "").strip()
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return next_url
+    return "moderation:panel"
+
+
 @moderator_required
 @require_POST
 def toggle_post_pinned_view(request: HttpRequest, post_id: int) -> HttpResponse:
@@ -714,7 +723,8 @@ def toggle_post_pinned_view(request: HttpRequest, post_id: int) -> HttpResponse:
     post.save(update_fields=["is_pinned"])
     _log_action(request.user, "pin_post", "post", post.pk, f"{post.title[:60]} pinned={post.is_pinned}")
     messages.success(request, f"Статья «{post.title}» {'закреплена вверху списка' if post.is_pinned else 'откреплена'}.")
-    return redirect("moderation:panel")
+    target = _safe_panel_next(request)
+    return redirect(target)
 
 
 @moderator_required
@@ -725,7 +735,8 @@ def toggle_post_creator_view(request: HttpRequest, post_id: int) -> HttpResponse
     post.save(update_fields=["is_from_creator"])
     _log_action(request.user, "creator_mark", "post", post.pk, f"{post.title[:60]} creator={post.is_from_creator}")
     messages.success(request, f"Метка «От создателя» {'добавлена' if post.is_from_creator else 'снята'}.")
-    return redirect("moderation:panel")
+    target = _safe_panel_next(request)
+    return redirect(target)
 
 
 @moderator_required

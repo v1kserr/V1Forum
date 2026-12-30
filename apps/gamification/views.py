@@ -63,14 +63,19 @@ def quests_view(request: HttpRequest) -> HttpResponse:
 
 def shop_view(request: HttpRequest) -> HttpResponse:
     user_posts = []
+    transactions = []
     if request.user.is_authenticated:
-        user_posts = Post.objects.filter(author=request.user, is_hidden=False).order_by("-created_at")[:20]
+        user_posts = Post.objects.filter(
+            author=request.user, is_hidden=False, status=Post.Status.PUBLISHED
+        ).order_by("-created_at")[:20]
+        transactions = CoinTransaction.objects.filter(user=request.user)[:20]
     return render(
         request,
         "gamification/shop.html",
         {
             "plans": list(PREMIUM_PLANS.values()),
             "user_posts": user_posts,
+            "transactions": transactions,
             "promote_cost": PROMOTE_POST_COST,
             "legend_cost": LEGEND_BADGE_COST,
         },

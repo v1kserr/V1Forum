@@ -9,7 +9,11 @@ class LatestPostsFeed(Feed):
     description = "Свежие технические публикации и инженерные заметки сообщества v1forum."
 
     def items(self):
-        return Post.objects.filter(is_hidden=False).select_related("author").order_by("-created_at")[:25]
+        return (
+            Post.objects.filter(is_hidden=False, status=Post.Status.PUBLISHED)
+            .select_related("author")
+            .order_by("-created_at")[:25]
+        )
 
     def item_title(self, item: Post) -> str:
         return item.title
